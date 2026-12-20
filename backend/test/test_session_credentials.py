@@ -25,6 +25,6 @@ def test_credentials_import_is_independent_of_http():
             "assert not any(name.startswith(('app.interfaces', 'fastapi', 'starlette')) "
             "for name in sys.modules)"
         )],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, check=False, timeout=30,
     )
     assert result.returncode == 0, result.stderr

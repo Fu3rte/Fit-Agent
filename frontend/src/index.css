@@ -1,168 +1,78 @@
 @import "tailwindcss";
-
-/* C3B：浅色为默认主题，暗色为第二主题（class 策略，切换 documentElement.dark） */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ElevenLabs Editorial 主题（frontend/elevenlabs-theme.json）；浅色默认 + 暗色第二主题（C3B） */
+/* ElevenLabs Editorial: 浅色默认 + 暗色 class 策略 */
 :root {
   --radius: 0.75rem;
-  --background: #f5f5f5;
-  --foreground: #0c0a09;
-  --card: #ffffff;
-  --card-foreground: #0c0a09;
-  --popover: #ffffff;
-  --popover-foreground: #0c0a09;
-  --primary: #292524;
-  --primary-foreground: #ffffff;
-  --primary-active: #0c0a09;
-  --secondary: #f0efed;
-  --secondary-foreground: #0c0a09;
-  --muted: #f0efed;
-  --muted-foreground: #777169;
-  --accent: #f0efed;
-  --accent-foreground: #0c0a09;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --border: #e7e5e4;
-  --input: #d6d3d1;
-  --ring: #292524;
-  --chart-1: #a7e5d3;
-  --chart-2: #f4c5a8;
-  --chart-3: #c8b8e0;
-  --chart-4: #a8c8e8;
-  --chart-5: #e8b8c4;
-  --bubble-out: #e4ede6;
-  --bubble-out-foreground: #213628;
-  --bubble-out-border: #d2dfd5;
-  --bubble-in: #f4f3f1;
-  --bubble-in-foreground: #0c0a09;
-  --sidebar: #f5f5f5;
-  --sidebar-foreground: #0c0a09;
-  --sidebar-primary: #292524;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f0efed;
-  --sidebar-accent-foreground: #0c0a09;
-  --sidebar-border: #e7e5e4;
-  --sidebar-ring: #292524;
+  --background: #f5f5f5; --foreground: #0c0a09;
+  --card: #ffffff; --card-foreground: #0c0a09;
+  --popover: #ffffff; --popover-foreground: #0c0a09;
+  --primary: #292524; --primary-foreground: #ffffff; --primary-active: #0c0a09;
+  --secondary: #f0efed; --secondary-foreground: #0c0a09;
+  --muted: #f0efed; --muted-foreground: #777169;
+  --accent: #f0efed; --accent-foreground: #0c0a09;
+  --destructive: #dc2626; --destructive-foreground: #ffffff;
+  --border: #e7e5e4; --input: #d6d3d1; --ring: #292524;
+  --chart-1: #a7e5d3; --chart-2: #f4c5a8; --chart-3: #c8b8e0; --chart-4: #a8c8e8; --chart-5: #e8b8c4;
+  --bubble-out: #e4ede6; --bubble-out-foreground: #213628; --bubble-out-border: #d2dfd5;
+  --bubble-in: #f4f3f1; --bubble-in-foreground: #0c0a09;
+  --sidebar: #f5f5f5; --sidebar-foreground: #0c0a09;
+  --sidebar-primary: #292524; --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f0efed; --sidebar-accent-foreground: #0c0a09;
+  --sidebar-border: #e7e5e4; --sidebar-ring: #292524;
 }
 
-/* 暗色主题（C3B，取自 elevenlabs-theme.json dark 块） */
 .dark {
-  --background: #0c0a09;
-  --foreground: #ffffff;
-  --card: #1c1917;
-  --card-foreground: #ffffff;
-  --popover: #1c1917;
-  --popover-foreground: #ffffff;
-  --primary: #fafafa;
-  --primary-foreground: #0c0a09;
-  --primary-active: #e7e5e4;
-  --secondary: #292524;
-  --secondary-foreground: #ffffff;
-  --muted: #292524;
-  --muted-foreground: #a8a29e;
-  --accent: #292524;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
-  --destructive-foreground: #ffffff;
-  --border: #292524;
-  --input: #292524;
-  --ring: #d6d3d1;
-  --bubble-out: #263a2e;
-  --bubble-out-foreground: #e4ede6;
-  --bubble-out-border: #3d5443;
-  --bubble-in: #1c1917;
-  --bubble-in-foreground: #ffffff;
-  --sidebar: #0c0a09;
-  --sidebar-foreground: #ffffff;
-  --sidebar-primary: #fafafa;
-  --sidebar-primary-foreground: #0c0a09;
-  --sidebar-accent: #292524;
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #292524;
-  --sidebar-ring: #d6d3d1;
+  --background: #0c0a09; --foreground: #ffffff;
+  --card: #1c1917; --card-foreground: #ffffff;
+  --popover: #1c1917; --popover-foreground: #ffffff;
+  --primary: #fafafa; --primary-foreground: #0c0a09; --primary-active: #e7e5e4;
+  --secondary: #292524; --secondary-foreground: #ffffff;
+  --muted: #292524; --muted-foreground: #a8a29e;
+  --accent: #292524; --accent-foreground: #ffffff;
+  --destructive: #ef4444; --destructive-foreground: #ffffff;
+  --border: #292524; --input: #292524; --ring: #d6d3d1;
+  --bubble-out: #263a2e; --bubble-out-foreground: #e4ede6; --bubble-out-border: #3d5443;
+  --bubble-in: #1c1917; --bubble-in-foreground: #ffffff;
+  --sidebar: #0c0a09; --sidebar-foreground: #ffffff;
+  --sidebar-primary: #fafafa; --sidebar-primary-foreground: #0c0a09;
+  --sidebar-accent: #292524; --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #292524; --sidebar-ring: #d6d3d1;
 }
 
 @theme inline {
   --font-sans: "Noto Sans SC", "Inter", ui-sans-serif, system-ui, sans-serif;
-  /* 展示字体与正文同族，标题、日期与正文的数字和中文统一落思源黑体 */
   --font-display: var(--font-sans);
-
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary-active: var(--primary-active);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-bubble-out: var(--bubble-out);
-  --color-bubble-out-foreground: var(--bubble-out-foreground);
-  --color-bubble-out-border: var(--bubble-out-border);
-  --color-bubble-in: var(--bubble-in);
-  --color-bubble-in-foreground: var(--bubble-in-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-
-  /* radius 0.75rem => rounded-xl 16px, rounded-lg 12px, rounded-md 10px, rounded-sm 8px */
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-
-  /* 抽屉进出动效（Radix 无样式，动效由本仓库声明） */
+  --color-background: var(--background); --color-foreground: var(--foreground);
+  --color-card: var(--card); --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover); --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground); --color-primary-active: var(--primary-active);
+  --color-secondary: var(--secondary); --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive); --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring);
+  --color-bubble-out: var(--bubble-out); --color-bubble-out-foreground: var(--bubble-out-foreground); --color-bubble-out-border: var(--bubble-out-border);
+  --color-bubble-in: var(--bubble-in); --color-bubble-in-foreground: var(--bubble-in-foreground);
+  --color-sidebar: var(--sidebar); --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary); --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent); --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border); --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px); --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius); --radius-xl: calc(var(--radius) + 4px);
   --animate-sheet-in-right: sheet-in-right 220ms ease-out;
   --animate-sheet-out-right: sheet-out-right 180ms ease-in;
   --animate-sheet-fade-in: sheet-fade-in 220ms ease-out;
   --animate-sheet-fade-out: sheet-fade-out 180ms ease-in;
 }
 
-@keyframes sheet-in-right {
-  from {
-    transform: translateX(100%);
-  }
-}
-
-@keyframes sheet-out-right {
-  to {
-    transform: translateX(100%);
-  }
-}
-
-@keyframes sheet-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes sheet-fade-out {
-  to {
-    opacity: 0;
-  }
-}
+@keyframes sheet-in-right { from { transform: translateX(100%); } }
+@keyframes sheet-out-right { to { transform: translateX(100%); } }
+@keyframes sheet-fade-in { from { opacity: 0; } }
+@keyframes sheet-fade-out { to { opacity: 0; } }
 
 @layer components {
-  /* 气泡的排版数值全部来自契约层（bubbleContract.ts）写出的 CSS 变量：
-     测量与绘制共用同一组值，CSS 侧不重复声明
-     对齐 pretext bubbles.html:123-135 的 .msg */
+  /* 气泡排版数值来自契约层 bubbleContract.ts 写出的 CSS 变量 */
   .bubble {
     @apply rounded-xl;
     padding: var(--bubble-padding);
@@ -175,60 +85,17 @@
     overflow-wrap: break-word;
     word-break: normal;
   }
-  /* 助手气泡占满消息列，不做最紧宽度 */
-  .bubble-assistant {
-    width: 100%;
-  }
+  .bubble-assistant { width: 100%; }
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground font-sans antialiased;
-    letter-spacing: 0.15px;
-  }
-  /* Tailwind v4 的 preflight 把 button 的 cursor 重置为 default */
-  button:not(:disabled),
-  [role="button"]:not(:disabled) {
-    cursor: pointer;
-  }
-  /* 应用是固定高度外壳（App 的 h-screen），主区内部自滑；
-     锁住视口，避免选词/拖选时浏览器再冒出一根窗口滚动条 */
-  html,
-  body {
-    overflow: hidden;
-  }
-  /* 细滚动条：透明轨道 + 圆角滑块，去掉系统默认的箭头按钮与方框轨道 */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(
-        in oklab,
-        var(--color-muted-foreground) 85%,
-        transparent
-      )
-      transparent;
-  }
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    background-color: color-mix(
-      in oklab,
-      var(--color-muted-foreground) 85%,
-      transparent
-    );
-    border-radius: 9999px;
-  }
-  ::-webkit-scrollbar-button {
-    display: none;
-  }
-  ::-webkit-scrollbar-corner {
-    background: transparent;
-  }
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground font-sans antialiased; letter-spacing: 0.15px; }
+  button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
+  html, body { overflow: hidden; }
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--color-muted-foreground) 85%, transparent) transparent; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--color-muted-foreground) 85%, transparent); border-radius: 9999px; }
+  ::-webkit-scrollbar-button { display: none; }
 }

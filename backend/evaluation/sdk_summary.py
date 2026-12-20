@@ -1,11 +1,9 @@
 import argparse
 import json
 import math
-import os
-import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from statistics import mean
 from typing import Any, Sequence
 
@@ -15,6 +13,32 @@ from evaluation import langfuse_scenarios as lfs
 from evaluation import langsmith_retrieval as lsr
 from evaluation import langsmith_scenarios as lss
 from evaluation import summary as sm
+from evaluation._reporting import (
+    HEX64_RE,
+    add_issue,
+    append_release_sections,
+    atomic_write,
+    check_dict_mismatches,
+    check_equal,
+    check_key_mismatches,
+    check_scope_ids,
+    collect_records,
+    combined_source_issues,
+    coverage_complete,
+    display_path,
+    display_value,
+    duration_seconds,
+    is_hex64,
+    md_table,
+    parse_json_dict,
+    parse_summary_args,
+    read_json_checked,
+    release_payload,
+    resolve_source,
+    safe_relative,
+    valid_model_identity,
+    write_summary_bundle,
+)
 from evaluation.contracts import RETRIEVAL_METRICS
 from evaluation.dataset import (
     BACKEND,
@@ -33,59 +57,42 @@ from evaluation.scenarios import (
     scenario_plan,
     select_scenarios,
 )
-from evaluation.scenarios import (
-    code_identity as scenario_code_identity,
-)
+from evaluation.scenarios import code_identity as scenario_code_identity
 
 SUMMARY_SCHEMA = sm.SUMMARY_SCHEMA
 RETRIEVAL_SCHEMA = lsr.SCHEMA
 SCENARIO_SCHEMA = lss.SCHEMA
-RETRIEVAL_PLATFORMS = {
-    lfr.SCHEMA: es.LANGFUSE_PLATFORM,
-    lsr.SCHEMA: es.LANGSMITH_PLATFORM,
-}
-SCENARIO_PLATFORMS = {
-    lfs.SCHEMA: es.LANGFUSE_PLATFORM,
-    lss.SCHEMA: es.LANGSMITH_PLATFORM,
-}
+RETRIEVAL_PLATFORMS = {lfr.SCHEMA: es.LANGFUSE_PLATFORM, lsr.SCHEMA: es.LANGSMITH_PLATFORM}
+SCENARIO_PLATFORMS = {lfs.SCHEMA: es.LANGFUSE_PLATFORM, lss.SCHEMA: es.LANGSMITH_PLATFORM}
 PLATFORM_LABELS = es.PLATFORM_LABELS
 START_MARKER = "<!-- sdk-summary:start -->"
 END_MARKER = "<!-- sdk-summary:end -->"
-HEX64 = re.compile(r"^[0-9a-f]{64}$")
+HEX64 = HEX64_RE
 GROUP_ORDER = tuple(lfr.GROUPS)
 OPTIONAL_GROUPS = (lfr.RERANK_GROUP,)
-
+_RECORD_SAMPLE_KEYS = (
+    "status", "execution_status", "execution_sha256", "scoring_relative",
+    "scoring_sha256", "feedback_version", "feedback", "incomplete", "sdk_run_id", "run_error",
+)
+_add = add_issue
+_display_path = display_path
+_resolve_source = resolve_source
+_read_json = read_json_checked
+_duration_seconds = duration_seconds
+_value = display_value
+_atomic_write = atomic_write
 
 def _retrieval_sdk_module(document: dict):
-    # 检索布局分发包判定：schema 决定平台模块；未知 schema 按历史模块口径产出阻断。
-    return (
-        lfr
-        if document.get("schema") == lfr.SCHEMA
-        else lsr
-    )
-
+    return lfr if document.get("schema") == lfr.SCHEMA else lsr
 
 def _scenario_sdk_module(document: dict):
-    # 场景布局分发包判定：schema 决定平台模块；未知 schema 按历史模块口径产出阻断。
-    return (
-        lfs
-        if document.get("schema") == lfs.SCHEMA
-        else lss
-    )
-
+    return lfs if document.get("schema") == lfs.SCHEMA else lss
 
 def _sdk_label(sdk) -> str:
-    # 平台模块 -> 报告/阻断文案中的平台名。
-    return (
-        PLATFORM_LABELS[es.LANGFUSE_PLATFORM]
-        if sdk in (lfr, lfs)
-        else PLATFORM_LABELS[es.LANGSMITH_PLATFORM]
-    )
-
+    return PLATFORM_LABELS[es.LANGFUSE_PLATFORM] if sdk in (lfr, lfs) else PLATFORM_LABELS[es.LANGSMITH_PLATFORM]
 
 class SDKSummaryError(RuntimeError):
     pass
-
 
 @dataclass
 class RetrievalGroupResult:
@@ -113,9 +120,8 @@ class RetrievalGroupResult:
     unknown_candidates: dict[str, list[str]] = field(default_factory=dict)
     error: str | None = None
 
-
 @dataclass
-class RetrievalSource:
+class _SourceBase:
     path: Path | None = None
     root: Path | None = None
     available: bool = False
@@ -130,10 +136,12 @@ class RetrievalSource:
     code_identity: dict = field(default_factory=dict)
     parameters: dict = field(default_factory=dict)
     expected_ids: list[str] = field(default_factory=list)
-    groups: dict[str, RetrievalGroupResult] = field(default_factory=dict)
     started_at: str | None = None
     finished_at: str | None = None
 
+@dataclass
+class RetrievalSource(_SourceBase):
+    groups: dict[str, RetrievalGroupResult] = field(default_factory=dict)
 
 @dataclass
 class ScenarioSample:
@@ -158,33 +166,16 @@ class ScenarioSample:
     checkpoints: dict = field(default_factory=dict)
     assertions: dict = field(default_factory=dict)
 
-
 @dataclass
-class ScenarioSource:
-    path: Path | None = None
-    root: Path | None = None
-    available: bool = False
-    document: dict = field(default_factory=dict)
-    platform: str | None = None
-    issues: list[str] = field(default_factory=list)
-    run_id: str | None = None
-    purpose: str | None = None
-    recorded_status: str | None = None
-    recomputed_status: str = "missing"
-    dataset_identity: dict = field(default_factory=dict)
-    code_identity: dict = field(default_factory=dict)
+class ScenarioSource(_SourceBase):
     generation: dict = field(default_factory=dict)
     judge: dict = field(default_factory=dict)
     index: dict = field(default_factory=dict)
-    parameters: dict = field(default_factory=dict)
-    expected_ids: list[str] = field(default_factory=list)
     samples: dict[str, ScenarioSample] = field(default_factory=dict)
     aggregates: dict[str, sm.ScenarioAggregate] = field(default_factory=dict)
     evidence: list = field(default_factory=list)
     attempt_models: set[str] = field(default_factory=set)
     retrieval_records: list = field(default_factory=list)
-    started_at: str | None = None
-    finished_at: str | None = None
     experiment: dict = field(default_factory=dict)
     concurrency: dict = field(default_factory=dict)
     coverage_recorded: dict = field(default_factory=dict)
@@ -193,146 +184,43 @@ class ScenarioSource:
     run_judge_identity: dict | None = None
     metric_identities: dict[str, list[dict]] = field(default_factory=dict)
 
-
-def _add(items: list[str], message: str) -> None:
-    if message not in items:
-        items.append(message)
-
-
-def _display_path(path: Path | None) -> str | None:
-    if path is None:
-        return None
-    try:
-        return Path(path).resolve().relative_to(BACKEND.parent.resolve()).as_posix()
-    except ValueError:
-        return str(path)
-
-
-def _resolve_source(value: Path, filename: str) -> tuple[Path | None, Path | None, str | None]:
-    path = Path(value)
-    if path.is_dir():
-        root = path.resolve()
-        file = root / filename
-        if not file.is_file():
-            return root, None, f"来源目录缺少 {filename}: {_display_path(root)}"
-        return root, file, None
-    if path.is_file():
-        if path.name != filename:
-            return None, None, f"来源文件名必须为 {filename}: {_display_path(path)}"
-        file = path.resolve()
-        return file.parent, file, None
-    return None, None, f"来源不存在: {_display_path(path)}"
-
-
-def _read_json(path: Path) -> tuple[Any, str | None]:
-    try:
-        return json.loads(path.read_text(encoding="utf-8")), None
-    except Exception as error:
-        return None, f"{_display_path(path)} 无法解析: {type(error).__name__}: {error}"
-
-
 def _safe_relative(value: Any, root: Path, label: str) -> Path:
-    if not isinstance(value, str) or not value:
-        raise SDKSummaryError(f"{label} 缺少相对引用")
-    if "\\" in value:
-        raise SDKSummaryError(f"{label} 不得包含反斜杠: {value}")
-    relative = PurePosixPath(value)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise SDKSummaryError(f"{label} 越出受控根目录: {value}")
-    path = (root / relative).resolve()
-    if not path.is_relative_to(root.resolve()):
-        raise SDKSummaryError(f"{label} 越出受控根目录: {value}")
-    return path
-
+    return safe_relative(value, root, label, SDKSummaryError)
 
 def _identity_mismatches(recorded: Any, actual: dict, label: str) -> list[str]:
-    if not isinstance(recorded, dict):
-        return [f"{label} 缺少身份"]
-    issues = []
-    for key, value in actual.items():
-        if recorded.get(key) != value:
-            issues.append(f"{label} 不一致: {key}")
-    return issues
-
+    return check_dict_mismatches(recorded, actual, label, missing_msg=f"{label} 缺少身份")
 
 def _code_identity_mismatches(recorded: Any, current: dict, label: str, keys: Sequence[str]) -> list[str]:
-    if not isinstance(recorded, dict):
-        return [f"{label} 缺少代码身份"]
-    return [
-        f"{label} 与当前工作区不一致: {key}"
-        for key in keys
-        if recorded.get(key) != current.get(key)
-    ]
-
-
-def _duration_seconds(started: str | None, finished: str | None) -> float | None:
-    if not started or not finished:
-        return None
-    try:
-        start = datetime.fromisoformat(started.replace("Z", "+00:00"))
-        end = datetime.fromisoformat(finished.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return (end - start).total_seconds()
-
+    return check_key_mismatches(recorded, current, keys, label)
 
 def _latency_report(samples: Sequence[dict]) -> dict:
-    values = []
-    for sample in samples:
-        value = _duration_seconds(
-            sample.get("run_start_time"), sample.get("run_end_time")
-        )
-        if value is not None:
-            values.append(value)
+    values = [v for s in samples if (v := _duration_seconds(s.get("run_start_time"), s.get("run_end_time"))) is not None]
     if not values:
         return {"count": 0, "min_seconds": None, "mean_seconds": None, "max_seconds": None}
-    return {
-        "count": len(values),
-        "min_seconds": min(values),
-        "mean_seconds": mean(values),
-        "max_seconds": max(values),
-    }
-
+    return {"count": len(values), "min_seconds": min(values), "mean_seconds": mean(values), "max_seconds": max(values)}
 
 def _query_row(dataset: EvaluationDataset, query_id: str) -> dict:
-    return next(item for item in dataset.queries if item["query_id"] == query_id)
-
+    return next(i for i in dataset.queries if i["query_id"] == query_id)
 
 def _expected_labels(dataset: EvaluationDataset, query_id: str) -> list[dict]:
-    rows = [
-        {"exercise_id": item["corpus_id"], "grade": item["grade"]}
-        for item in dataset.qrels
-        if item["query_id"] == query_id
-    ]
-    return sorted(rows, key=lambda row: row["exercise_id"])
-
+    return sorted([{"exercise_id": i["corpus_id"], "grade": i["grade"]} for i in dataset.qrels if i["query_id"] == query_id],
+                  key=lambda r: r["exercise_id"])
 
 def _validate_retrieval_sample(
-    *,
-    rm,
-    dataset: EvaluationDataset,
-    group: str,
-    query_id: str,
-    sample: dict,
-    group_data: dict,
-    expected_example_id: str | None,
-    reviewed: dict[str, set[str]],
+    *, rm, dataset: EvaluationDataset, group: str, query_id: str, sample: dict,
+    group_data: dict, expected_example_id: str | None, reviewed: dict[str, set[str]],
 ) -> tuple[dict, list[str]]:
-    issues = []
     if sample.get("status") != "complete":
         return {}, [f"样本状态为 {sample.get('status')}"]
-    outputs = sample.get("outputs")
-    reference = sample.get("reference_outputs")
+    outputs, reference = sample.get("outputs"), sample.get("reference_outputs")
     if not isinstance(outputs, dict) or not isinstance(reference, dict):
         return {}, ["样本缺少 outputs 或 reference_outputs"]
-    if outputs.get("query_id") != query_id:
-        issues.append("outputs query_id 不一致")
-    if reference.get("query_id") != query_id:
-        issues.append("reference_outputs query_id 不一致")
-    if sample.get("example_id") != expected_example_id:
-        issues.append("样例 ID 与 SDK 数据集映射不一致")
-    if outputs.get("strategy") != group:
-        issues.append("outputs 检索组不一致")
+    issues = [msg for cond, msg in (
+        (outputs.get("query_id") != query_id, "outputs query_id 不一致"),
+        (reference.get("query_id") != query_id, "reference_outputs query_id 不一致"),
+        (sample.get("example_id") != expected_example_id, "样例 ID 与 SDK 数据集映射不一致"),
+        (outputs.get("strategy") != group, "outputs 检索组不一致"),
+    ) if cond]
     if group == rm.RERANK_GROUP:
         if outputs.get("experiment") != rm.support.EXPERIMENT_RERANK:
             issues.append("outputs 重排实验身份不一致")
@@ -345,112 +233,56 @@ def _validate_retrieval_sample(
             issues.append("outputs 缺少重排证据")
     if outputs.get("dataset_content_sha256") != dataset.content_sha256:
         issues.append("outputs 数据摘要不一致")
-    if outputs.get("parameters") != group_data.get("parameters"):
-        issues.append("outputs 检索参数不一致")
-    if outputs.get("index_collection") != group_data.get("index_collection"):
-        issues.append("outputs 物理索引集合不一致")
-    if outputs.get("index_manifest_sha256") != group_data.get("index_manifest_sha256"):
-        issues.append("outputs 物理索引清单不一致")
-    if outputs.get("vector_cache_identity_sha256") != group_data.get(
-        "vector_cache_identity_sha256"
-    ):
-        issues.append("outputs 查询向量缓存身份不一致")
+    check_equal(outputs, group_data, ("parameters", "index_collection", "index_manifest_sha256", "vector_cache_identity_sha256"),
+                lambda k: f"outputs { {'parameters': '检索参数', 'index_collection': '物理索引集合', 'index_manifest_sha256': '物理索引清单', 'vector_cache_identity_sha256': '查询向量缓存身份'}[k] }不一致", issues)
     query = _query_row(dataset, query_id)
-    if reference.get("labels") != _expected_labels(dataset, query_id):
-        issues.append("reference_outputs 金标与批准数据不一致")
-    if reference.get("expect_empty") is not query["expect_empty"]:
-        issues.append("reference_outputs 空答案标记与批准数据不一致")
-    if reference.get("scenario_id") != query["scenario_id"]:
-        issues.append("reference_outputs 场景 ID 与批准数据不一致")
+    for cond, msg in (
+        (reference.get("labels") != _expected_labels(dataset, query_id), "reference_outputs 金标与批准数据不一致"),
+        (reference.get("expect_empty") is not query["expect_empty"], "reference_outputs 空答案标记与批准数据不一致"),
+        (reference.get("scenario_id") != query["scenario_id"], "reference_outputs 场景 ID 与批准数据不一致"),
+    ):
+        if cond:
+            issues.append(msg)
     try:
-        expected = rm.expected_feedback(
-            group,
-            {
-                "query_id": query_id,
-                "dataset": rm.dataset_binding(dataset),
-            },
-            outputs,
-            reference,
-            rm.dataset_binding(dataset),
-            reviewed,
-        )
+        binding = rm.dataset_binding(dataset)
+        expected = rm.expected_feedback(group, {"query_id": query_id, "dataset": binding}, outputs, reference, binding, reviewed)
     except Exception as error:
         return {}, [f"评分重验失败: {type(error).__name__}: {error}"]
     recorded = sample.get("feedback")
     if not isinstance(recorded, dict):
         issues.append("样本缺少 feedback")
         recorded = {}
-    expected_keys = set(expected)
-    if set(recorded) != expected_keys:
+    if set(recorded) != set(expected):
         issues.append("feedback 指标集合与重验结果不一致")
-    differences = {
-        key: abs(float(recorded[key]) - expected[key])
-        for key in expected_keys & set(recorded)
-    }
-    for key, value in differences.items():
-        if value > rm.REMOTE_SCORE_TOLERANCE:
-            issues.append(f"feedback 与重验结果不一致: {key}")
-    return {
-        "local": expected,
-        "remote": {key: float(value) for key, value in recorded.items()},
-        "max_feedback_difference": max(differences.values(), default=0.0),
-        "outputs": outputs,
-        "reference": reference,
-        "sample": sample,
-    }, issues
-
+    diffs = {k: abs(float(recorded[k]) - expected[k]) for k in set(expected) & set(recorded)}
+    issues.extend(f"feedback 与重验结果不一致: {k}" for k, v in diffs.items() if v > rm.REMOTE_SCORE_TOLERANCE)
+    return {"local": expected, "remote": {k: float(v) for k, v in recorded.items()},
+            "max_feedback_difference": max(diffs.values(), default=0.0),
+            "outputs": outputs, "reference": reference, "sample": sample}, issues
 
 def _summarize_retrieval_rows(rows: Sequence[dict]) -> dict:
-    positives = [row for row in rows if not row["expect_empty"]]
-    empties = [row for row in rows if row["expect_empty"]]
-    summary = {
-        "queries": len(rows),
-        "with_labels": len(positives),
-        "empty_expectation_queries": len(empties),
-        "empty_returned": sum(
-            1 for row in empties if row["scores"].get("false_return") == 1.0
-        ),
-    }
-    for metric in RETRIEVAL_METRICS:
-        summary[metric] = (
-            mean(row["scores"][metric] for row in positives) if positives else None
-        )
-    summary["false_return_rate"] = (
-        mean(row["scores"]["false_return"] for row in empties) if empties else None
-    )
-    return summary
-
+    positives = [r for r in rows if not r["expect_empty"]]
+    empties = [r for r in rows if r["expect_empty"]]
+    res = {"queries": len(rows), "with_labels": len(positives), "empty_expectation_queries": len(empties),
+           "empty_returned": sum(1 for r in empties if r["scores"].get("false_return") == 1.0)}
+    for m in RETRIEVAL_METRICS:
+        res[m] = mean(r["scores"][m] for r in positives) if positives else None
+    res["false_return_rate"] = mean(r["scores"]["false_return"] for r in empties) if empties else None
+    return res
 
 def _group_rows(rows: Sequence[dict], key: str) -> dict[str, dict]:
     grouped: dict[str, list[dict]] = {}
     for row in rows:
-        value = row.get(key)
-        if isinstance(value, list):
-            for item in value:
-                grouped.setdefault(str(item), []).append(row)
-        else:
-            grouped.setdefault(str(value or "unknown"), []).append(row)
-    return {
-        name: _summarize_retrieval_rows(selected)
-        for name, selected in sorted(grouped.items())
-    }
-
+        val = row.get(key)
+        for item in (val if isinstance(val, list) else [val or "unknown"]):
+            grouped.setdefault(str(item), []).append(row)
+    return {name: _summarize_retrieval_rows(sel) for name, sel in sorted(grouped.items())}
 
 def _retrieval_group(
-    *,
-    rm,
-    group: str,
-    data: Any,
-    dataset: EvaluationDataset,
-    expected_rows: list[dict],
-    run_parameters: dict,
-    run_purpose: str | None,
-    example_ids: dict,
-    source_issues: list[str],
+    *, rm, group: str, data: Any, dataset: EvaluationDataset, expected_rows: list[dict],
+    run_parameters: dict, run_purpose: str | None, example_ids: dict, source_issues: list[str],
 ) -> RetrievalGroupResult:
-    result = RetrievalGroupResult(
-        group=group, expected_ids=[row["query_id"] for row in expected_rows]
-    )
+    result = RetrievalGroupResult(group=group, expected_ids=[r["query_id"] for r in expected_rows])
     result.recorded_status = data.get("status") if isinstance(data, dict) else None
     if not isinstance(data, dict):
         result.error = "检索组产物缺失"
@@ -458,50 +290,28 @@ def _retrieval_group(
         _add(source_issues, f"检索组 {group}: {result.error}")
         return result
     result.error = data.get("error")
-    if data.get("group") != group:
-        _add(result.issues, "group 字段不一致")
-    if data.get("purpose") != run_purpose:
-        _add(result.issues, "purpose 与检索运行不一致")
-    if data.get("parameters") != run_parameters:
-        _add(result.issues, "检索参数与运行记录不一致")
-    result.index = {
-        "collection": data.get("index_collection"),
-        "manifest_sha256": data.get("index_manifest_sha256"),
-        "build_id": data.get("index_build_id"),
-    }
-    if not result.index["collection"]:
-        _add(result.issues, "缺少物理索引集合")
-    if not isinstance(result.index["manifest_sha256"], str) or not HEX64.fullmatch(
-        result.index["manifest_sha256"]
-    ):
-        _add(result.issues, "物理索引清单摘要非法")
+    result.index = {"collection": data.get("index_collection"), "manifest_sha256": data.get("index_manifest_sha256"), "build_id": data.get("index_build_id")}
     result.vector_cache_identity_sha256 = data.get("vector_cache_identity_sha256")
     result.vector_cache_required = data.get("vector_cache_required")
-    if result.vector_cache_required and (
-        not isinstance(result.vector_cache_identity_sha256, str)
-        or not HEX64.fullmatch(result.vector_cache_identity_sha256)
-    ):
-        _add(result.issues, "查询向量缓存身份缺失或非法")
-    result.experiment = {
-        key: data.get(key)
-        for key in ("experiment_id", "experiment_name", "experiment_url")
-    }
-    if not result.experiment["experiment_id"]:
-        _add(result.issues, f"缺少 {_sdk_label(rm)} 实验 ID")
-    result.concurrency = data.get("concurrency") or {}
-    result.milvus_rpc = data.get("milvus_rpc") or {}
+    result.experiment = {k: data.get(k) for k in ("experiment_id", "experiment_name", "experiment_url")}
+    result.concurrency, result.milvus_rpc = data.get("concurrency") or {}, data.get("milvus_rpc") or {}
     max_in_flight = result.concurrency.get("max_in_flight")
-    if not isinstance(max_in_flight, int) or max_in_flight > rm.MAX_CONCURRENCY:
-        _add(result.issues, "并发在途数超过冻结上限")
-    raw_sample_count = len(data.get("samples") or []) if isinstance(data.get("samples"), list) else 0
-    if raw_sample_count > 1 and max_in_flight is not None and max_in_flight <= 1:
-        _add(result.issues, "未观察到查询重叠执行")
-    if result.concurrency.get("overlap_pairs") is not None and result.concurrency[
-        "overlap_pairs"
-    ] <= 0:
-        _add(result.issues, "并发重叠对为 0")
-
     raw_samples = data.get("samples")
+    raw_count = len(raw_samples) if isinstance(raw_samples, list) else 0
+    for cond, msg in (
+        (data.get("group") != group, "group 字段不一致"),
+        (data.get("purpose") != run_purpose, "purpose 与检索运行不一致"),
+        (data.get("parameters") != run_parameters, "检索参数与运行记录不一致"),
+        (not result.index["collection"], "缺少物理索引集合"),
+        (not is_hex64(result.index["manifest_sha256"]), "物理索引清单摘要非法"),
+        (bool(result.vector_cache_required and not is_hex64(result.vector_cache_identity_sha256)), "查询向量缓存身份缺失或非法"),
+        (not result.experiment["experiment_id"], f"缺少 {_sdk_label(rm)} 实验 ID"),
+        (not isinstance(max_in_flight, int) or max_in_flight > rm.MAX_CONCURRENCY, "并发在途数超过冻结上限"),
+        (raw_count > 1 and max_in_flight is not None and max_in_flight <= 1, "未观察到查询重叠执行"),
+        (result.concurrency.get("overlap_pairs") is not None and result.concurrency["overlap_pairs"] <= 0, "并发重叠对为 0"),
+    ):
+        if cond:
+            _add(result.issues, msg)
     if not isinstance(raw_samples, list):
         result.error = "检索组缺少样本"
         _add(result.issues, result.error)
@@ -509,211 +319,111 @@ def _retrieval_group(
         result.recomputed_status = "incomplete"
         return result
     by_query: dict[str, dict] = {}
-    duplicates = set()
+    duplicates: set[str] = set()
     for sample in raw_samples:
-        query_id = sample.get("query_id") if isinstance(sample, dict) else None
-        if not isinstance(query_id, str) or not query_id:
+        qid = sample.get("query_id") if isinstance(sample, dict) else None
+        if not isinstance(qid, str) or not qid:
             _add(result.issues, "样本缺少 query_id")
-            continue
-        if query_id in by_query:
-            duplicates.add(query_id)
-            continue
-        by_query[query_id] = sample
-    result.samples = by_query
-    result.duplicate_ids = sorted(duplicates)
+        elif qid in by_query:
+            duplicates.add(qid)
+        else:
+            by_query[qid] = sample
+    result.samples, result.duplicate_ids = by_query, sorted(duplicates)
     reviewed = dataset.reviewed_corpus_ids()
-    result.unknown_candidates = dataset.unreviewed_candidates(
-        {
-            query_id: sample["outputs"]["candidate_pool"]
-            for query_id, sample in by_query.items()
-            if isinstance(sample.get("outputs"), dict)
-            and isinstance(sample["outputs"].get("candidate_pool"), list)
-        }
-    )
-    expected_set = set(result.expected_ids)
-    result.missing_ids = sorted(expected_set - set(by_query))
-    result.extra_ids = sorted(set(by_query) - expected_set)
-    if result.duplicate_ids:
-        _add(result.issues, f"样本 query_id 重复: {result.duplicate_ids[:3]}")
-    if result.missing_ids:
-        _add(result.issues, f"样本缺失: {result.missing_ids[:3]}")
-    if result.extra_ids:
-        _add(result.issues, f"样本包含未知 query_id: {result.extra_ids[:3]}")
-    if len(by_query) != len(result.expected_ids):
-        _add(result.issues, "样本数量与批准查询集不一致")
-
-    complete_samples = []
-    per_query = {}
-    for query_id in result.expected_ids:
-        sample = by_query.get(query_id)
-        if sample is None:
+    result.unknown_candidates = dataset.unreviewed_candidates({
+        qid: s["outputs"]["candidate_pool"] for qid, s in by_query.items()
+        if isinstance(s.get("outputs"), dict) and isinstance(s["outputs"].get("candidate_pool"), list)
+    })
+    exp_set = set(result.expected_ids)
+    result.missing_ids, result.extra_ids = sorted(exp_set - set(by_query)), sorted(set(by_query) - exp_set)
+    for cond, msg in (
+        (bool(result.duplicate_ids), f"样本 query_id 重复: {result.duplicate_ids[:3]}"),
+        (bool(result.missing_ids), f"样本缺失: {result.missing_ids[:3]}"),
+        (bool(result.extra_ids), f"样本包含未知 query_id: {result.extra_ids[:3]}"),
+        (len(by_query) != len(result.expected_ids), "样本数量与批准查询集不一致"),
+    ):
+        if cond:
+            _add(result.issues, msg)
+    complete_samples, per_query = [], {}
+    for qid in result.expected_ids:
+        sample = by_query.get(qid)
+        if sample is None or qid in result.unknown_candidates:
             continue
-        if query_id in result.unknown_candidates:
-            continue
-        expected_example_id = example_ids.get(query_id)
-        checked, sample_issues = _validate_retrieval_sample(
-            rm=rm,
-            dataset=dataset,
-            group=group,
-            query_id=query_id,
-            sample=sample,
-            group_data=data,
-            expected_example_id=expected_example_id,
-            reviewed=reviewed,
+        checked, s_issues = _validate_retrieval_sample(
+            rm=rm, dataset=dataset, group=group, query_id=qid, sample=sample,
+            group_data=data, expected_example_id=example_ids.get(qid), reviewed=reviewed,
         )
-        for issue in sample_issues:
-            _add(result.issues, f"{query_id}: {issue}")
+        for issue in s_issues:
+            _add(result.issues, f"{qid}: {issue}")
         if checked:
             complete_samples.append(sample)
-            per_query[query_id] = checked
-            result.local_scores[query_id] = checked["local"]
-            result.remote_feedback[query_id] = checked["remote"]
-            query = _query_row(dataset, query_id)
-            checked["row"] = {
-                "query_id": query_id,
-                "purpose": query["purpose"],
-                "tags": list(query["tags"]),
-                "family": query["family"],
-                "expect_empty": query["expect_empty"],
-                "scores": checked["local"],
-                "feedback": checked["remote"],
-                "max_feedback_difference": checked["max_feedback_difference"],
-            }
-
-    for query_id, ids in result.unknown_candidates.items():
-        _add(result.issues, f"{query_id}: 存在未审阅候选: {', '.join(ids)}")
-    result.coverage = {
-        "expected": len(result.expected_ids),
-        "observed": len(complete_samples),
-        "missing": result.missing_ids,
-        "extra": result.extra_ids,
-        "duplicates": result.duplicate_ids,
-        "status": (
-            "complete"
-            if len(complete_samples) == len(result.expected_ids)
-            and not result.missing_ids
-            and not result.extra_ids
-            and not result.duplicate_ids
-            and not result.issues
-            else "incomplete"
-        ),
-    }
-    rows = [item["row"] for item in per_query.values()]
+            per_query[qid] = checked
+            result.local_scores[qid], result.remote_feedback[qid] = checked["local"], checked["remote"]
+            q = _query_row(dataset, qid)
+            checked["row"] = {"query_id": qid, "purpose": q["purpose"], "tags": list(q["tags"]), "family": q["family"],
+                              "expect_empty": q["expect_empty"], "scores": checked["local"], "feedback": checked["remote"],
+                              "max_feedback_difference": checked["max_feedback_difference"]}
+    for qid, ids in result.unknown_candidates.items():
+        _add(result.issues, f"{qid}: 存在未审阅候选: {', '.join(ids)}")
+    cov_ok = len(complete_samples) == len(result.expected_ids) and not (result.missing_ids or result.extra_ids or result.duplicate_ids or result.issues)
+    result.coverage = {"expected": len(result.expected_ids), "observed": len(complete_samples), "missing": result.missing_ids,
+                       "extra": result.extra_ids, "duplicates": result.duplicate_ids, "status": "complete" if cov_ok else "incomplete"}
+    rows = [i["row"] for i in per_query.values()]
     metrics = None
     if result.coverage["status"] == "complete":
         try:
-            corpus = rm.RetrievalCorpus.load()
-            parity = rm.parity_report(
-                dataset,
-                expected_rows,
-                complete_samples,
-                corpus,
-                group,
-                run_parameters,
-            )
+            parity = rm.parity_report(dataset, expected_rows, complete_samples, rm.RetrievalCorpus.load(), group, run_parameters)
             metrics = parity["metrics"]
             result.engine = metrics.get("engine")
-            recomputed_overall = _summarize_retrieval_rows(rows)
-            metrics["overall"]["empty_returned"] = recomputed_overall["empty_returned"]
-            parity_rows = []
-            for row in rows:
-                query_id = row["query_id"]
-                parity_row = metrics["per_query"][query_id]
-                parity_rows.append(
-                    {
-                        **row,
-                        "scores": parity_row["scores"],
-                    }
-                )
-            rows = parity_rows
-            recomputed_overall = _summarize_retrieval_rows(rows)
-            for key, value in recomputed_overall.items():
-                if key not in metrics["overall"]:
+            metrics["overall"]["empty_returned"] = _summarize_retrieval_rows(rows)["empty_returned"]
+            rows = [{**r, "scores": metrics["per_query"][r["query_id"]]["scores"]} for r in rows]
+            for k, v in _summarize_retrieval_rows(rows).items():
+                if k not in metrics["overall"]:
                     continue
-                recorded_value = metrics["overall"].get(key)
-                if isinstance(value, float) and isinstance(recorded_value, float):
-                    if not math.isclose(value, recorded_value, rel_tol=0.0, abs_tol=1e-12):
-                        _add(result.issues, f"聚合指标与重算结果不一致: {key}")
-                elif value != recorded_value:
-                    _add(result.issues, f"聚合指标与重算结果不一致: {key}")
+                rv = metrics["overall"].get(k)
+                mismatch = not math.isclose(v, rv, rel_tol=0.0, abs_tol=1e-12) if isinstance(v, float) and isinstance(rv, float) else v != rv
+                if mismatch:
+                    _add(result.issues, f"聚合指标与重算结果不一致: {k}")
         except Exception as error:
             _add(result.issues, f"语义投影校验失败: {type(error).__name__}: {error}")
     if metrics is None and not result.unknown_candidates:
-        overall = _summarize_retrieval_rows(rows)
         metrics = {
-            "engine": {"name": "mteb", "identity": "not_revalidated"},
-            "overall": overall,
-            "by_purpose": _group_rows(rows, "purpose"),
-            "by_tag": _group_rows(rows, "tags"),
-            "by_family": _group_rows(rows, "family"),
-            "per_query": {
-                row["query_id"]: {
-                    **row,
-                    "id": row["query_id"],
-                    "expect_empty": row["expect_empty"],
-                    "expected_ids": {},
-                }
-                for row in rows
-            },
+            "engine": {"name": "mteb", "identity": "not_revalidated"}, "overall": _summarize_retrieval_rows(rows),
+            "by_purpose": _group_rows(rows, "purpose"), "by_tag": _group_rows(rows, "tags"), "by_family": _group_rows(rows, "family"),
+            "per_query": {r["query_id"]: {**r, "id": r["query_id"], "expect_empty": r["expect_empty"], "expected_ids": {}} for r in rows},
         }
     elif metrics is not None:
-        metrics["by_purpose"] = _group_rows(rows, "purpose")
-        metrics["by_family"] = _group_rows(rows, "family")
-        metrics["per_query"] = {
-            row["query_id"]: {
-                **metrics["per_query"][row["query_id"]],
-                "feedback": row["feedback"],
-                "max_feedback_difference": row["max_feedback_difference"],
-            }
-            for row in rows
-        }
+        metrics["by_purpose"], metrics["by_family"] = _group_rows(rows, "purpose"), _group_rows(rows, "family")
+        metrics["per_query"] = {r["query_id"]: {**metrics["per_query"][r["query_id"]], "feedback": r["feedback"], "max_feedback_difference": r["max_feedback_difference"]} for r in rows}
     result.metrics = metrics
-    result.latency = _latency_report(
-        [sample for sample in complete_samples if isinstance(sample, dict)]
-    )
-    result.recomputed_status = (
-        "blocked_unreviewed_candidates"
-        if result.unknown_candidates
-        else "complete"
-        if result.coverage["status"] == "complete" and not result.issues
-        else "incomplete"
-    )
-    recorded_coverage = data.get("coverage")
-    if isinstance(recorded_coverage, dict) and recorded_coverage.get("status") != result.coverage[
-        "status"
-    ]:
+    result.latency = _latency_report([s for s in complete_samples if isinstance(s, dict)])
+    result.recomputed_status = "blocked_unreviewed_candidates" if result.unknown_candidates else ("complete" if result.coverage["status"] == "complete" and not result.issues else "incomplete")
+    rec_cov = data.get("coverage")
+    if isinstance(rec_cov, dict) and rec_cov.get("status") != result.coverage["status"]:
         _add(result.issues, "来源覆盖状态与重算结果不一致")
     if result.recorded_status != result.recomputed_status:
         _add(result.issues, "来源组状态与重算结果不一致")
-    if result.issues:
-        for issue in result.issues:
-            _add(source_issues, f"检索组 {group}: {issue}")
+    for issue in result.issues:
+        _add(source_issues, f"检索组 {group}: {issue}")
     return result
-
 
 def load_retrieval_source(path: Path, dataset: EvaluationDataset) -> RetrievalSource:
     source = RetrievalSource(path=Path(path))
-    root, file, error = _resolve_source(path, "run.json")
-    source.root = root
+    source.root, file, error = _resolve_source(path, "run.json")
     if error:
         _add(source.issues, error)
         return source
-    document, error = _read_json(file)
+    doc, error = _read_json(file)
     if error:
         _add(source.issues, error)
         return source
-    if not isinstance(document, dict):
+    if not isinstance(doc, dict):
         _add(source.issues, "检索来源必须为 JSON 对象")
         return source
-    source.document = document
-    source.available = True
-    source.run_id = document.get("run_id")
-    source.purpose = document.get("purpose")
-    source.recorded_status = document.get("status")
-    source.started_at = document.get("started_at")
-    source.finished_at = document.get("finished_at")
-    schema = document.get("schema")
-    platform = RETRIEVAL_PLATFORMS.get(schema)
+    source.document, source.available = doc, True
+    source.run_id, source.purpose, source.recorded_status = doc.get("run_id"), doc.get("purpose"), doc.get("status")
+    source.started_at, source.finished_at = doc.get("started_at"), doc.get("finished_at")
+    platform = RETRIEVAL_PLATFORMS.get(doc.get("schema"))
     if platform is None:
         _add(source.issues, "检索来源 Schema 不符")
         source.available = False
@@ -724,180 +434,106 @@ def load_retrieval_source(path: Path, dataset: EvaluationDataset) -> RetrievalSo
         _add(source.issues, "检索来源缺少 run_id")
     if source.purpose not in {"validation", "formal"}:
         _add(source.issues, "检索来源 purpose 非法")
-    source.dataset_identity = document.get("dataset") if isinstance(document.get("dataset"), dict) else {}
-    for message in _identity_mismatches(
-        source.dataset_identity, dataset.identity(), "检索数据身份"
-    ):
-        _add(source.issues, message)
-    source.parameters = document.get("parameters") if isinstance(document.get("parameters"), dict) else {}
+    source.dataset_identity = doc.get("dataset") if isinstance(doc.get("dataset"), dict) else {}
+    for msg in _identity_mismatches(source.dataset_identity, dataset.identity(), "检索数据身份"):
+        _add(source.issues, msg)
+    source.parameters = doc.get("parameters") if isinstance(doc.get("parameters"), dict) else {}
     try:
-        expected_parameters = rm.validated_parameters()
+        expected_params = rm.validated_parameters()
     except Exception as error:
-        expected_parameters = None
+        expected_params = None
         _add(source.issues, f"冻结检索参数无法核验: {type(error).__name__}: {error}")
-    if expected_parameters is not None and source.parameters != expected_parameters:
+    if expected_params is not None and source.parameters != expected_params:
         _add(source.issues, "检索参数与冻结基线不一致")
-    source.code_identity = document.get("code_identity") if isinstance(document.get("code_identity"), dict) else {}
+    source.code_identity = doc.get("code_identity") if isinstance(doc.get("code_identity"), dict) else {}
     try:
         current_code = rm.sdk_code_identity()
     except Exception as error:
         current_code = None
         _add(source.issues, f"当前检索代码身份无法生成: {type(error).__name__}: {error}")
     if current_code is not None:
-        for message in _code_identity_mismatches(
-            source.code_identity, current_code, "检索代码身份", ("head", "files", "versions")
-        ):
-            _add(source.issues, message)
-    if document.get("dataset_name") != rm.dataset_name(dataset):
-        _add(source.issues, "检索数据集名称与批准数据不一致")
-    if not document.get("dataset_id"):
-        _add(source.issues, "检索来源缺少 dataset_id")
-    example_ids = document.get("example_ids")
+        for msg in _code_identity_mismatches(source.code_identity, current_code, "检索代码身份", ("head", "files", "versions")):
+            _add(source.issues, msg)
+    for cond, msg in (
+        (doc.get("dataset_name") != rm.dataset_name(dataset), "检索数据集名称与批准数据不一致"),
+        (not doc.get("dataset_id"), "检索来源缺少 dataset_id"),
+        (doc.get("max_concurrency") != rm.MAX_CONCURRENCY, "检索并发配置与冻结上限不一致"),
+        (doc.get("num_repetitions") != rm.NUM_REPETITIONS, "检索重复次数与冻结配置不一致"),
+    ):
+        if cond:
+            _add(source.issues, msg)
+    example_ids = doc.get("example_ids")
     if not isinstance(example_ids, dict):
         example_ids = {}
         _add(source.issues, "检索来源缺少 example_ids")
-    else:
-        expected_example_ids = {
-            query["query_id"]: rm.stable_example_id(rm.dataset_name(dataset), query["query_id"])
-            for query in dataset.queries
-        }
-        if example_ids != expected_example_ids:
-            _add(source.issues, "SDK 样例 ID 映射与批准数据不一致")
-    if document.get("max_concurrency") != rm.MAX_CONCURRENCY:
-        _add(source.issues, "检索并发配置与冻结上限不一致")
-    if document.get("num_repetitions") != rm.NUM_REPETITIONS:
-        _add(source.issues, "检索重复次数与冻结配置不一致")
+    elif example_ids != {q["query_id"]: rm.stable_example_id(rm.dataset_name(dataset), q["query_id"]) for q in dataset.queries}:
+        _add(source.issues, "SDK 样例 ID 映射与批准数据不一致")
     try:
-        expected_rows = (
-            rm.select_validation_queries(dataset)
-            if source.purpose == "validation"
-            else rm.select_formal_queries(dataset)
-        )
+        expected_rows = rm.select_validation_queries(dataset) if source.purpose == "validation" else rm.select_formal_queries(dataset)
     except Exception as error:
         _add(source.issues, f"检索样本范围无法生成: {type(error).__name__}: {error}")
         expected_rows = list(dataset.queries)
-    source.expected_ids = [row["query_id"] for row in expected_rows]
-    sample_scope = document.get("sample_scope")
-    if not isinstance(sample_scope, dict):
-        _add(source.issues, "检索来源缺少 sample_scope")
-    else:
-        scope_ids = sample_scope.get("query_ids")
-        if not isinstance(scope_ids, list) or len(set(scope_ids)) != len(scope_ids):
-            _add(source.issues, "检索 sample_scope 查询 ID 非法或重复")
-        elif set(scope_ids) != set(source.expected_ids):
-            _add(source.issues, "检索 sample_scope 与批准查询集不一致")
-        if sample_scope.get("count") is not None and sample_scope.get("count") != len(
-            source.expected_ids
-        ):
-            _add(source.issues, "检索 sample_scope 数量不一致")
-    groups = document.get("groups")
+    source.expected_ids = [r["query_id"] for r in expected_rows]
+    check_scope_ids(doc.get("sample_scope"), "query_ids", source.expected_ids, "检索来源", source.issues)
+    groups = doc.get("groups")
     if not isinstance(groups, dict):
         _add(source.issues, "检索来源缺少 groups")
         groups = {}
-    unknown_groups = sorted(set(groups) - set(GROUP_ORDER) - set(OPTIONAL_GROUPS))
-    if unknown_groups:
-        _add(source.issues, f"检索来源包含未知组: {unknown_groups}")
+    if unknown := sorted(set(groups) - set(GROUP_ORDER) - set(OPTIONAL_GROUPS)):
+        _add(source.issues, f"检索来源包含未知组: {unknown}")
     for group in (*GROUP_ORDER, *OPTIONAL_GROUPS):
-        if group not in groups:
-            continue
-        source.groups[group] = _retrieval_group(
-            rm=rm,
-            group=group,
-            data=groups[group],
-            dataset=dataset,
-            expected_rows=expected_rows,
-            run_parameters=source.parameters,
-            run_purpose=source.purpose,
-            example_ids=example_ids,
-            source_issues=source.issues,
-        )
-    missing_groups = set(GROUP_ORDER) - set(source.groups)
-    if missing_groups:
-        _add(source.issues, f"检索来源未覆盖全部批准组: {sorted(missing_groups)}")
-    present = [item.recomputed_status for item in source.groups.values()]
-    source.recomputed_status = (
-        "complete"
-        if source.available and present and all(value == "complete" for value in present)
-        else "incomplete"
-    )
+        if group in groups:
+            source.groups[group] = _retrieval_group(
+                rm=rm, group=group, data=groups[group], dataset=dataset, expected_rows=expected_rows,
+                run_parameters=source.parameters, run_purpose=source.purpose, example_ids=example_ids, source_issues=source.issues,
+            )
+    if missing := set(GROUP_ORDER) - set(source.groups):
+        _add(source.issues, f"检索来源未覆盖全部批准组: {sorted(missing)}")
+    present = [i.recomputed_status for i in source.groups.values()]
+    source.recomputed_status = "complete" if source.available and present and all(v == "complete" for v in present) else "incomplete"
     if source.recorded_status != source.recomputed_status:
         _add(source.issues, "检索来源状态与重算结果不一致")
     return source
 
-
-def _scenario_expected_ids(
-    sdk, dataset: EvaluationDataset, purpose: str | None, issues: list[str]
-) -> list[str]:
+def _scenario_expected_ids(sdk, dataset: EvaluationDataset, purpose: str | None, issues: list[str]) -> list[str]:
     try:
-        if purpose == "validation":
-            scenarios, _ = sdk.select_validation_scenarios(dataset)
-        else:
-            scenarios = sdk.select_formal_scenarios(dataset)
+        scenarios = sdk.select_validation_scenarios(dataset)[0] if purpose == "validation" else sdk.select_formal_scenarios(dataset)
     except Exception as error:
         _add(issues, f"场景样本范围无法生成: {type(error).__name__}: {error}")
         scenarios = list(dataset.scenarios)
-    return [scenario["scenario_id"] for scenario in scenarios]
+    return [s["scenario_id"] for s in scenarios]
 
-
-def _empty_aggregate(
-    scenario: dict, state: str, issue: str
-) -> sm.ScenarioAggregate:
+def _empty_aggregate(scenario: dict, state: str, issue: str) -> sm.ScenarioAggregate:
     plan = scenario_plan(scenario)
-    aggregate = sm.ScenarioAggregate(
-        scenario_id=scenario["scenario_id"],
-        state=state,
-        expected_events=list(plan.event_ids),
+    agg = sm.ScenarioAggregate(
+        scenario_id=scenario["scenario_id"], state=state, expected_events=list(plan.event_ids),
         expected_checkpoints=list(plan.checkpoint_ids),
-        expected_metrics={
-            checkpoint_id: list(metrics)
-            for checkpoint_id, metrics in plan.generation_metrics.items()
-        },
+        expected_metrics={cid: list(ms) for cid, ms in plan.generation_metrics.items()},
     )
-    _add(aggregate.issues, issue)
-    aggregate.assertions_missing = [
-        f"{row['checkpoint_id']}/{row['event_id']}/{row['kind']}"
-        for row in scenario["assertions"]
-    ]
-    return aggregate
-
-
-
+    _add(agg.issues, issue)
+    agg.assertions_missing = [f"{r['checkpoint_id']}/{r['event_id']}/{r['kind']}" for r in scenario["assertions"]]
+    return agg
 
 def _load_scenario_sample(
-    *,
-    sdk,
-    dataset: EvaluationDataset,
-    source: ScenarioSource,
-    sample: dict,
-    scenario: dict,
-    record: dict | None,
+    *, sdk, dataset: EvaluationDataset, source: ScenarioSource,
+    sample: dict, scenario: dict, record: dict | None,
 ) -> tuple[ScenarioSample, sm.ScenarioAggregate]:
-    scenario_id = scenario["scenario_id"]
-    plan = scenario_plan(scenario)
-    example_id = sample.get("example_id")
-    if not isinstance(example_id, str) or not example_id:
-        example_id = ""
+    sid, plan = scenario["scenario_id"], scenario_plan(scenario)
+    example_id = sample.get("example_id") if isinstance(sample.get("example_id"), str) and sample.get("example_id") else ""
     checked = ScenarioSample(
-        scenario_id=scenario_id,
-        example_id=example_id,
-        recorded_status=sample.get("status"),
-        run_start_time=sample.get("run_start_time"),
-        run_end_time=sample.get("run_end_time"),
-        scoring_relative=sample.get("scoring_relative"),
-        scoring_sha256=sample.get("scoring_sha256"),
-        execution_sha256=sample.get("execution_sha256"),
-        execution_status=sample.get("execution_status"),
-        run_error=sample.get("run_error"),
-        sdk_run_id=sample.get("sdk_run_id"),
+        scenario_id=sid, example_id=example_id, recorded_status=sample.get("status"),
+        run_start_time=sample.get("run_start_time"), run_end_time=sample.get("run_end_time"),
+        scoring_relative=sample.get("scoring_relative"), scoring_sha256=sample.get("scoring_sha256"),
+        execution_sha256=sample.get("execution_sha256"), execution_status=sample.get("execution_status"),
+        run_error=sample.get("run_error"), sdk_run_id=sample.get("sdk_run_id"),
     )
     issues: list[str] = []
-    prefix = f"scenario:{scenario_id}"
-    expected_example_id = source.document.get("example_ids", {}).get(scenario_id)
-    if example_id != expected_example_id:
+    prefix = f"scenario:{sid}"
+    if example_id != source.document.get("example_ids", {}).get(sid):
         _add(issues, f"{prefix}: 样例 ID 与 SDK 数据集映射不一致")
-    expected_execution = sdk.expected_execution_path(example_id, scenario_id)
-    expected_scoring = expected_execution.parent / sdk.SCORING_NAME
-    if sample.get("scoring_relative") != str(expected_scoring):
+    exp_exec = sdk.expected_execution_path(example_id, sid)
+    exp_scoring = exp_exec.parent / sdk.SCORING_NAME
+    if sample.get("scoring_relative") != str(exp_scoring):
         _add(issues, f"{prefix}: scoring_relative 与批准目录不一致")
     try:
         scoring_path = _safe_relative(sample.get("scoring_relative"), source.root, "scoring_relative")
@@ -908,47 +544,40 @@ def _load_scenario_sample(
         _add(issues, f"{prefix}: 评分产物缺失")
         scoring_path = None
     try:
-        execution_path = _safe_relative(str(expected_execution), source.root, "execution")
+        exec_path = _safe_relative(str(exp_exec), source.root, "execution")
     except SDKSummaryError as error:
         _add(issues, f"{prefix}: {error}")
-        execution_path = None
+        exec_path = None
     execution = None
-    if execution_path is not None and execution_path.is_file():
+    if exec_path is not None and exec_path.is_file():
         try:
-            execution = load_execution(
-                execution_path,
-                expected_run_id=source.run_id,
-                expected_scenario_id=scenario_id,
-                expected_dataset=sdk.dataset_identity(dataset),
-                expected_scenario_sha256=frozen_scenario_sha256(scenario),
-            )
+            execution = load_execution(exec_path, expected_run_id=source.run_id, expected_scenario_id=sid,
+                                       expected_dataset=sdk.dataset_identity(dataset), expected_scenario_sha256=frozen_scenario_sha256(scenario))
         except Exception as error:
             _add(issues, f"{prefix}: 执行结果身份校验失败: {type(error).__name__}: {error}")
     else:
         _add(issues, f"{prefix}: 执行结果缺失")
     checked.execution = execution
     if execution is not None:
-        checked.execution_sha256 = execution.execution_sha256
-        checked.execution_status = execution.status
+        checked.execution_sha256, checked.execution_status = execution.execution_sha256, execution.status
         if sample.get("execution_sha256") != execution.execution_sha256:
             _add(issues, f"{prefix}: execution_sha256 与执行结果不一致")
         if sample.get("execution_status") != execution.status:
             _add(issues, f"{prefix}: 执行状态与执行结果不一致")
     evaluation = None
-    evaluation_path = expected_execution.parent / sdk.EVALUATION_NAME
     try:
-        resolved_evaluation = _safe_relative(str(evaluation_path), source.root, "evaluation")
+        res_eval = _safe_relative(str(exp_exec.parent / sdk.EVALUATION_NAME), source.root, "evaluation")
     except SDKSummaryError as error:
         _add(issues, f"{prefix}: {error}")
-        resolved_evaluation = None
-    if resolved_evaluation is not None and resolved_evaluation.is_file():
-        evaluation, error = _read_json(resolved_evaluation)
-        if error:
-            _add(issues, f"{prefix}: {error}")
+        res_eval = None
+    if res_eval is not None and res_eval.is_file():
+        evaluation, err = _read_json(res_eval)
+        if err:
+            _add(issues, f"{prefix}: {err}")
             evaluation = None
     else:
         _add(issues, f"{prefix}: 缺少 evaluation.json")
-    artifact = None
+    artifact = scoring_sha = None
     if scoring_path is not None:
         scoring_text = scoring_path.read_text(encoding="utf-8")
         scoring_sha = sha256_text(scoring_text)
@@ -962,252 +591,145 @@ def _load_scenario_sample(
             _add(issues, f"{prefix}: 评分产物不符合当前契约: {type(error).__name__}: {str(error)[:300]}")
     checked.artifact = artifact
     if artifact is not None and execution is not None:
-        if artifact.run_id != execution.run_id:
-            _add(issues, f"{prefix}: 评分 run_id 与执行结果不一致")
-        if artifact.scenario_id != execution.scenario_id:
-            _add(issues, f"{prefix}: 评分 scenario_id 与执行结果不一致")
-        if artifact.session_ids != execution.session_ids:
-            _add(issues, f"{prefix}: 评分会话与执行结果不一致")
-        if [event.event_id for event in artifact.events] != [
-            event.event_id for event in execution.events
-        ]:
-            _add(issues, f"{prefix}: 评分事件与执行结果不一致")
-        if artifact.generation_metrics != plan.generation_metrics:
-            _add(issues, f"{prefix}: 评分生成指标与冻结计划不一致")
+        for cond, msg in (
+            (artifact.run_id != execution.run_id, f"{prefix}: 评分 run_id 与执行结果不一致"),
+            (artifact.scenario_id != execution.scenario_id, f"{prefix}: 评分 scenario_id 与执行结果不一致"),
+            (artifact.session_ids != execution.session_ids, f"{prefix}: 评分会话与执行结果不一致"),
+            ([e.event_id for e in artifact.events] != [e.event_id for e in execution.events], f"{prefix}: 评分事件与执行结果不一致"),
+            (artifact.generation_metrics != plan.generation_metrics, f"{prefix}: 评分生成指标与冻结计划不一致"),
+        ):
+            if cond:
+                _add(issues, msg)
     state = "missing"
     if execution is not None:
-        state = (
-            "blocked"
-            if execution.status == "blocked"
-            else "failed"
-            if execution.status == "failed"
-            else "complete"
-        )
+        state = "blocked" if execution.status == "blocked" else ("failed" if execution.status == "failed" else "complete")
     if artifact is not None:
         if artifact.blocked is not None:
             state = "blocked"
-        elif artifact.runner_error is not None:
-            state = "failed"
-        elif sample.get("status") != "complete":
+        elif artifact.runner_error is not None or sample.get("status") != "complete":
             state = "failed"
     else:
         state = "failed"
-    aggregate = sm.ScenarioAggregate(
-        scenario_id=scenario_id,
-        state=state,
-        expected_events=list(plan.event_ids),
-        expected_checkpoints=list(plan.checkpoint_ids),
-        expected_metrics={
-            checkpoint_id: list(metrics)
-            for checkpoint_id, metrics in plan.generation_metrics.items()
-        },
-        artifact=artifact,
+    agg = sm.ScenarioAggregate(
+        scenario_id=sid, state=state, expected_events=list(plan.event_ids), expected_checkpoints=list(plan.checkpoint_ids),
+        expected_metrics={cid: list(ms) for cid, ms in plan.generation_metrics.items()}, artifact=artifact,
     )
     for issue in issues:
         _add(checked.issues, issue)
-        _add(aggregate.issues, issue)
+        _add(agg.issues, issue)
     if artifact is None or execution is None:
-        aggregate.assertions_missing = [
-            f"{row['checkpoint_id']}/{row['event_id']}/{row['kind']}"
-            for row in scenario["assertions"]
-        ]
-        checked.incomplete = list(sample.get("incomplete") or [])
-        checked.recomputed_state = aggregate.state
-        return checked, aggregate
-    sm._event_prefix(plan, artifact, state, aggregate.issues, prefix)
-    (
-        aggregate.assertions_expected,
-        aggregate.assertions_observed,
-        aggregate.assertions_failed,
-        aggregate.assertions_missing,
-    ) = sm._validate_assertions(
-        scenario, plan, artifact, state, execution.run_id, aggregate.issues, prefix
+        agg.assertions_missing = [f"{r['checkpoint_id']}/{r['event_id']}/{r['kind']}" for r in scenario["assertions"]]
+        checked.incomplete, checked.recomputed_state = list(sample.get("incomplete") or []), agg.state
+        return checked, agg
+    sm._event_prefix(plan, artifact, state, agg.issues, prefix)
+    agg.assertions_expected, agg.assertions_observed, agg.assertions_failed, agg.assertions_missing = sm._validate_assertions(
+        scenario, plan, artifact, state, execution.run_id, agg.issues, prefix
     )
-    sm._validate_generation(
-        scenario,
-        plan,
-        artifact,
-        state,
-        execution.run_id,
-        aggregate.issues,
-        prefix,
-        source.evidence,
-        source.attempt_models,
-    )
-    sm._validate_retrieval(
-        plan,
-        artifact,
-        execution.run_id,
-        aggregate.issues,
-        prefix,
-        source.retrieval_records,
-    )
+    sm._validate_generation(scenario, plan, artifact, state, execution.run_id, agg.issues, prefix, source.evidence, source.attempt_models)
+    sm._validate_retrieval(plan, artifact, execution.run_id, agg.issues, prefix, source.retrieval_records)
     version = None
     try:
         version = sdk.feedback_version(sample)
-        if (
-            source.feedback_version is not None
-            and version != source.feedback_version
-        ):
-            message = f"{prefix}: sample feedback 协议版本与运行不一致"
-            _add(aggregate.issues, message)
-            _add(checked.issues, message)
+        if source.feedback_version is not None and version != source.feedback_version:
+            msg = f"{prefix}: sample feedback 协议版本与运行不一致"
+            _add(agg.issues, msg)
+            _add(checked.issues, msg)
         if isinstance(evaluation, dict):
-            evaluation_version = sdk.feedback_version(evaluation)
-            if evaluation_version != version:
-                message = f"{prefix}: feedback 协议版本与 evaluation 不一致"
-                _add(aggregate.issues, message)
-                _add(checked.issues, message)
-            if (
-                source.feedback_version is not None
-                and evaluation_version != source.feedback_version
+            ev_ver = sdk.feedback_version(evaluation)
+            for cond, msg in (
+                (ev_ver != version, f"{prefix}: feedback 协议版本与 evaluation 不一致"),
+                (source.feedback_version is not None and ev_ver != source.feedback_version, f"{prefix}: evaluation feedback 协议版本与运行不一致"),
             ):
-                message = f"{prefix}: evaluation feedback 协议版本与运行不一致"
-                _add(aggregate.issues, message)
-                _add(checked.issues, message)
+                if cond:
+                    _add(agg.issues, msg)
+                    _add(checked.issues, msg)
     except sdk.ScenarioSDKError as error:
-        _add(aggregate.issues, f"{prefix}: {error}")
+        _add(agg.issues, f"{prefix}: {error}")
         _add(checked.issues, f"{prefix}: {error}")
     checked.incomplete = sdk.incomplete_items(artifact)
-    recorded_incomplete = sample.get("incomplete")
-    recorded_feedback = sample.get("feedback")
-    if not isinstance(recorded_feedback, dict):
-        _add(aggregate.issues, f"{prefix}: 样本缺少 feedback")
-        recorded_feedback = {}
+    rec_incomplete = sample.get("incomplete")
+    rec_fb = sample.get("feedback")
+    if not isinstance(rec_fb, dict):
+        _add(agg.issues, f"{prefix}: 样本缺少 feedback")
+        rec_fb = {}
     if version is not None:
-        checked.feedback = sdk.scenario_feedback(
-            execution, artifact, version=version
-        )
-        recorded_incomplete = sdk.incomplete_items(artifact, version=version)
-        if set(recorded_feedback) != set(checked.feedback):
-            _add(aggregate.issues, f"{prefix}: feedback 指标集合与重算结果不一致")
-        for key in set(recorded_feedback) & set(checked.feedback):
+        checked.feedback = sdk.scenario_feedback(execution, artifact, version=version)
+        rec_incomplete = sdk.incomplete_items(artifact, version=version)
+        if set(rec_fb) != set(checked.feedback):
+            _add(agg.issues, f"{prefix}: feedback 指标集合与重算结果不一致")
+        for key in set(rec_fb) & set(checked.feedback):
             if key == "scenario_status":
-                if recorded_feedback[key] != checked.feedback[key]:
-                    _add(aggregate.issues, f"{prefix}: scenario_status 与重算结果不一致")
-            elif not math.isclose(
-                float(recorded_feedback[key]),
-                checked.feedback[key],
-                rel_tol=0.0,
-                abs_tol=sdk.REMOTE_SCORE_TOLERANCE,
-            ):
-                _add(aggregate.issues, f"{prefix}: feedback 与重算结果不一致: {key}")
+                if rec_fb[key] != checked.feedback[key]:
+                    _add(agg.issues, f"{prefix}: scenario_status 与重算结果不一致")
+            elif not math.isclose(float(rec_fb[key]), checked.feedback[key], rel_tol=0.0, abs_tol=sdk.REMOTE_SCORE_TOLERANCE):
+                _add(agg.issues, f"{prefix}: feedback 与重算结果不一致: {key}")
     if checked.incomplete:
-        _add(aggregate.issues, f"{prefix}: 评分不完整 {checked.incomplete[:3]}")
-        if state == "complete":
-            aggregate.state = "failed"
-    if recorded_incomplete != sample.get("incomplete"):
-        _add(aggregate.issues, f"{prefix}: 来源 incomplete 与评分产物不一致")
-    if (
-        version is not None
-        and checked.feedback.get("scenario_status") == 1.0
-        and checked.incomplete
-    ):
-        _add(aggregate.issues, f"{prefix}: scenario_status 成功但评分不完整")
-    if sample.get("status") != "complete" or state != "complete" or checked.incomplete:
-        if state == "complete":
-            aggregate.state = "failed"
+        _add(agg.issues, f"{prefix}: 评分不完整 {checked.incomplete[:3]}")
+    if rec_incomplete != sample.get("incomplete"):
+        _add(agg.issues, f"{prefix}: 来源 incomplete 与评分产物不一致")
+    if version is not None and checked.feedback.get("scenario_status") == 1.0 and checked.incomplete:
+        _add(agg.issues, f"{prefix}: scenario_status 成功但评分不完整")
+    if (sample.get("status") != "complete" or state != "complete" or checked.incomplete) and state == "complete":
+        agg.state = "failed"
     if record is not None:
         try:
-            record_version = sdk.feedback_version(record)
+            rec_ver = sdk.feedback_version(record)
         except sdk.ScenarioSDKError as error:
-            _add(aggregate.issues, f"{prefix}: {error}")
+            _add(agg.issues, f"{prefix}: {error}")
             _add(checked.issues, f"{prefix}: {error}")
         else:
-            if (
-                source.feedback_version is not None
-                and record_version != source.feedback_version
-            ):
-                message = f"{prefix}: 场景记录反馈协议版本与运行不一致"
-                _add(aggregate.issues, message)
-                _add(checked.issues, message)
-        for key in (
-            "status",
-            "execution_status",
-            "execution_sha256",
-            "scoring_relative",
-            "scoring_sha256",
-            "feedback_version",
-            "feedback",
-            "incomplete",
-            "sdk_run_id",
-            "run_error",
-        ):
-            if record.get(key) != sample.get(key):
-                _add(aggregate.issues, f"{prefix}: SDK 场景记录不一致: {key}")
+            if source.feedback_version is not None and rec_ver != source.feedback_version:
+                msg = f"{prefix}: 场景记录反馈协议版本与运行不一致"
+                _add(agg.issues, msg)
+                _add(checked.issues, msg)
+        check_equal(record, sample, _RECORD_SAMPLE_KEYS, lambda k: f"{prefix}: SDK 场景记录不一致: {k}", agg.issues)
         if record.get("checkpoints") != sdk.checkpoint_records(artifact):
-            _add(aggregate.issues, f"{prefix}: SDK 检查点记录与评分产物不一致")
-        stats = sdk.assertion_statistics(artifact)
-        if record.get("assertions") != stats:
-            _add(aggregate.issues, f"{prefix}: SDK 断言统计与评分产物不一致")
+            _add(agg.issues, f"{prefix}: SDK 检查点记录与评分产物不一致")
+        if record.get("assertions") != sdk.assertion_statistics(artifact):
+            _add(agg.issues, f"{prefix}: SDK 断言统计与评分产物不一致")
     if isinstance(evaluation, dict):
-        for key, expected in (
-            ("run_id", source.run_id),
-            ("scenario_id", scenario_id),
-            ("execution_sha256", execution.execution_sha256),
-            ("scoring_relative", str(expected_scoring)),
-            ("scoring_sha256", sha256_text(scoring_path.read_text(encoding="utf-8"))),
-            ("execution_status", execution.status),
-            ("feedback", checked.feedback),
-            ("incomplete", recorded_incomplete),
-        ):
-            if evaluation.get(key) != expected:
-                _add(aggregate.issues, f"{prefix}: evaluation 记录不一致: {key}")
+        expected_eval = {
+            "run_id": source.run_id, "scenario_id": sid, "execution_sha256": execution.execution_sha256,
+            "scoring_relative": str(exp_scoring), "scoring_sha256": scoring_sha,
+            "execution_status": execution.status, "feedback": checked.feedback, "incomplete": rec_incomplete,
+        }
+        check_equal(evaluation, expected_eval, tuple(expected_eval), lambda k: f"{prefix}: evaluation 记录不一致: {k}", agg.issues)
         if evaluation.get("checkpoints") != sdk.checkpoint_records(artifact):
-            _add(aggregate.issues, f"{prefix}: evaluation 检查点记录与评分产物不一致")
-        if (
-            version == sdk.FEEDBACK_VERSION
-            and evaluation.get("feedback_version") != version
-        ):
-            _add(aggregate.issues, f"{prefix}: evaluation 缺少反馈协议版本")
+            _add(agg.issues, f"{prefix}: evaluation 检查点记录与评分产物不一致")
+        if version == sdk.FEEDBACK_VERSION and evaluation.get("feedback_version") != version:
+            _add(agg.issues, f"{prefix}: evaluation 缺少反馈协议版本")
     else:
-        _add(aggregate.issues, f"{prefix}: 缺少 evaluation.json")
+        _add(agg.issues, f"{prefix}: 缺少 evaluation.json")
     for row in artifact.generation:
         if row.result is None:
             continue
-        for outcome in row.result.outcomes:
-            aggregate.cells[(row.checkpoint_id, outcome.metric)] = sm.MetricCell(
-                checkpoint_id=row.checkpoint_id,
-                metric=outcome.metric,
-                status=outcome.status,
-                score=outcome.score,
-                reason=outcome.reason,
-                error=outcome.error,
-            )
-            aggregate.observed_checkpoints.add((row.event_id, row.checkpoint_id))
-    for checkpoint in artifact.assertions:
-        if checkpoint.outcomes:
-            aggregate.observed_checkpoints.add(
-                (checkpoint.event_id, checkpoint.checkpoint_id)
-            )
-    aggregate.observed_events = [event.event_id for event in artifact.events]
-    checked.recomputed_state = aggregate.state
-    return checked, aggregate
-
+        for o in row.result.outcomes:
+            agg.cells[(row.checkpoint_id, o.metric)] = sm.MetricCell(row.checkpoint_id, o.metric, o.status, o.score, o.reason, o.error)
+            agg.observed_checkpoints.add((row.event_id, row.checkpoint_id))
+    for cp in artifact.assertions:
+        if cp.outcomes:
+            agg.observed_checkpoints.add((cp.event_id, cp.checkpoint_id))
+    agg.observed_events = [e.event_id for e in artifact.events]
+    checked.recomputed_state = agg.state
+    return checked, agg
 
 def load_scenario_source(path: Path, dataset: EvaluationDataset) -> ScenarioSource:
     source = ScenarioSource(path=Path(path))
-    root, file, error = _resolve_source(path, "sdk-run.json")
-    source.root = root
+    source.root, file, error = _resolve_source(path, "sdk-run.json")
     if error:
         _add(source.issues, error)
         return source
-    document, error = _read_json(file)
+    doc, error = _read_json(file)
     if error:
         _add(source.issues, error)
         return source
-    if not isinstance(document, dict):
+    if not isinstance(doc, dict):
         _add(source.issues, "场景来源必须为 JSON 对象")
         return source
-    source.document = document
-    source.available = True
-    source.run_id = document.get("run_id")
-    source.purpose = document.get("purpose")
-    source.recorded_status = document.get("status")
-    source.started_at = document.get("started_at")
-    source.finished_at = document.get("finished_at")
-    schema = document.get("schema")
-    platform = SCENARIO_PLATFORMS.get(schema)
+    source.document, source.available = doc, True
+    source.run_id, source.purpose, source.recorded_status = doc.get("run_id"), doc.get("purpose"), doc.get("status")
+    source.started_at, source.finished_at = doc.get("started_at"), doc.get("finished_at")
+    platform = SCENARIO_PLATFORMS.get(doc.get("schema"))
     if platform is None:
         _add(source.issues, "场景来源 Schema 不符")
         source.available = False
@@ -1215,218 +737,117 @@ def load_scenario_source(path: Path, dataset: EvaluationDataset) -> ScenarioSour
     sdk = lfs if platform == es.LANGFUSE_PLATFORM else lss
     source.platform = platform
     try:
-        source.feedback_version = sdk.feedback_version(document)
+        source.feedback_version = sdk.feedback_version(doc)
     except sdk.ScenarioSDKError as error:
         _add(source.issues, str(error))
         source.available = False
         return source
     if source.feedback_version == sdk.EXTERNAL_FEEDBACK_VERSION:
-        _add(
-            source.issues,
-            "外部裁判运行由 evaluation.sdk_summary 协议分发读取，"
-            "旧场景加载器不解析该反馈协议",
-        )
+        _add(source.issues, "外部裁判运行由 evaluation.sdk_summary 协议分发读取，旧场景加载器不解析该反馈协议")
         source.available = False
         return source
     if not isinstance(source.run_id, str) or not source.run_id:
         _add(source.issues, "场景来源缺少 run_id")
     if source.purpose not in {"validation", "formal"}:
         _add(source.issues, "场景来源 purpose 非法")
-    source.dataset_identity = document.get("dataset") if isinstance(document.get("dataset"), dict) else {}
-    for message in _identity_mismatches(
-        source.dataset_identity, dataset.identity(), "场景数据身份"
+    for attr, key in (("dataset_identity", "dataset"), ("generation", "generation"), ("judge", "judge"),
+                      ("index", "index"), ("code_identity", "code_identity"), ("experiment", "experiment"),
+                      ("concurrency", "concurrency"), ("coverage_recorded", "coverage")):
+        setattr(source, attr, doc.get(key) if isinstance(doc.get(key), dict) else {})
+    for msg in _identity_mismatches(source.dataset_identity, dataset.identity(), "场景数据身份"):
+        _add(source.issues, msg)
+    for cond, msg in (
+        (doc.get("dataset_name") != sdk.dataset_name(dataset), "场景数据集名称与批准数据不一致"),
+        (not doc.get("dataset_id"), "场景来源缺少 dataset_id"),
+        (doc.get("max_concurrency") != sdk.MAX_CONCURRENCY, "场景并发配置与冻结上限不一致"),
+        (doc.get("num_repetitions") != sdk.NUM_REPETITIONS, "场景重复次数与冻结配置不一致"),
     ):
-        _add(source.issues, message)
-    source.generation = document.get("generation") if isinstance(document.get("generation"), dict) else {}
-    source.judge = document.get("judge") if isinstance(document.get("judge"), dict) else {}
-    source.index = document.get("index") if isinstance(document.get("index"), dict) else {}
-    source.code_identity = document.get("code_identity") if isinstance(document.get("code_identity"), dict) else {}
-    source.experiment = document.get("experiment") if isinstance(document.get("experiment"), dict) else {}
-    source.concurrency = document.get("concurrency") if isinstance(document.get("concurrency"), dict) else {}
-    source.coverage_recorded = document.get("coverage") if isinstance(document.get("coverage"), dict) else {}
-    if document.get("dataset_name") != sdk.dataset_name(dataset):
-        _add(source.issues, "场景数据集名称与批准数据不一致")
-    if not document.get("dataset_id"):
-        _add(source.issues, "场景来源缺少 dataset_id")
-    example_ids = document.get("example_ids")
+        if cond:
+            _add(source.issues, msg)
+    example_ids = doc.get("example_ids")
     if not isinstance(example_ids, dict):
-        example_ids = {}
         _add(source.issues, "场景来源缺少 example_ids")
-    else:
-        expected_example_ids = {
-            scenario["scenario_id"]: sdk.stable_example_id(
-                sdk.dataset_name(dataset), scenario["scenario_id"]
-            )
-            for scenario in dataset.scenarios
-        }
-        if example_ids != expected_example_ids:
-            _add(source.issues, "SDK 场景样例 ID 映射与批准数据不一致")
-    if document.get("max_concurrency") != sdk.MAX_CONCURRENCY:
-        _add(source.issues, "场景并发配置与冻结上限不一致")
-    if document.get("num_repetitions") != sdk.NUM_REPETITIONS:
-        _add(source.issues, "场景重复次数与冻结配置不一致")
+    elif example_ids != {s["scenario_id"]: sdk.stable_example_id(sdk.dataset_name(dataset), s["scenario_id"]) for s in dataset.scenarios}:
+        _add(source.issues, "SDK 场景样例 ID 映射与批准数据不一致")
     try:
         current_code = scenario_code_identity()
     except Exception as error:
         current_code = None
         _add(source.issues, f"当前场景代码身份无法生成: {type(error).__name__}: {error}")
     if current_code is not None:
-        for message in _code_identity_mismatches(
-            source.code_identity,
-            current_code,
-            "场景代码身份",
-            ("commit", "dirty", "lock_sha256", "source_sha256"),
-        ):
-            _add(source.issues, message)
-    model_value = source.generation.get("model")
-    try:
-        model_identity = json.loads(model_value) if isinstance(model_value, str) else None
-    except ValueError:
-        model_identity = None
-    if not isinstance(model_identity, dict) or any(
-        not isinstance(model_identity.get(key), str) or not model_identity.get(key)
-        for key in ("api", "provider", "model")
+        for msg in _code_identity_mismatches(source.code_identity, current_code, "场景代码身份", ("commit", "dirty", "lock_sha256", "source_sha256")):
+            _add(source.issues, msg)
+    for cond, msg in (
+        (not valid_model_identity(parse_json_dict(source.generation.get("model"))), "生成模型身份缺失或非法"),
+        (not isinstance(source.generation.get("prompt_version"), str) or not source.generation.get("prompt_version"), "生成提示身份缺失"),
+        (not isinstance(source.judge.get("model"), str) or not source.judge.get("model"), "裁判模型身份缺失"),
+        (not is_hex64(source.judge.get("endpoint_sha256")), "裁判端点身份缺失或非法"),
+        (not source.index.get("collection") or not source.index.get("manifest_sha256"), "场景物理索引身份缺失"),
+        (not source.experiment.get("id"), f"场景来源缺少 {_sdk_label(sdk)} 实验 ID"),
     ):
-        _add(source.issues, "生成模型身份缺失或非法")
-    if not isinstance(source.generation.get("prompt_version"), str) or not source.generation.get(
-        "prompt_version"
-    ):
-        _add(source.issues, "生成提示身份缺失")
-    if not isinstance(source.judge.get("model"), str) or not source.judge.get("model"):
-        _add(source.issues, "裁判模型身份缺失")
-    if not isinstance(source.judge.get("endpoint_sha256"), str) or not HEX64.fullmatch(
-        source.judge.get("endpoint_sha256")
-    ):
-        _add(source.issues, "裁判端点身份缺失或非法")
-    if not source.index.get("collection") or not source.index.get("manifest_sha256"):
-        _add(source.issues, "场景物理索引身份缺失")
-    if not source.experiment.get("id"):
-        _add(source.issues, f"场景来源缺少 {_sdk_label(sdk)} 实验 ID")
-    expected_ids = _scenario_expected_ids(
-        sdk, dataset, source.purpose, source.issues
-    )
+        if cond:
+            _add(source.issues, msg)
+    expected_ids = _scenario_expected_ids(sdk, dataset, source.purpose, source.issues)
     source.expected_ids = expected_ids
-    scope = document.get("sample_scope")
-    if not isinstance(scope, dict):
-        _add(source.issues, "场景来源缺少 sample_scope")
-    else:
-        scope_ids = scope.get("scenario_ids")
-        if not isinstance(scope_ids, list) or len(set(scope_ids)) != len(scope_ids):
-            _add(source.issues, "场景 sample_scope ID 非法或重复")
-        elif set(scope_ids) != set(expected_ids):
-            _add(source.issues, "场景 sample_scope 与批准场景集不一致")
-        if scope.get("count") is not None and scope.get("count") != len(source.expected_ids):
-            _add(source.issues, "场景 sample_scope 数量不一致")
-    scenarios = {scenario["scenario_id"]: scenario for scenario in dataset.scenarios}
-    raw_samples = document.get("samples")
+    check_scope_ids(doc.get("sample_scope"), "scenario_ids", expected_ids, "场景来源", source.issues)
+    scenarios = {s["scenario_id"]: s for s in dataset.scenarios}
+    raw_samples = doc.get("samples")
     if not isinstance(raw_samples, list):
         _add(source.issues, "场景来源缺少 samples")
         raw_samples = []
     by_scenario: dict[str, dict] = {}
-    duplicate_scenarios = set()
+    dups: set[str] = set()
     for sample in raw_samples:
-        scenario_id = sample.get("scenario_id") if isinstance(sample, dict) else None
-        if not isinstance(scenario_id, str) or not scenario_id:
+        sid = sample.get("scenario_id") if isinstance(sample, dict) else None
+        if not isinstance(sid, str) or not sid:
             _add(source.issues, "场景样本缺少 scenario_id")
-            continue
-        if scenario_id in by_scenario:
-            duplicate_scenarios.add(scenario_id)
-            continue
-        by_scenario[scenario_id] = sample
-    if duplicate_scenarios:
-        _add(source.issues, f"场景样本重复: {sorted(duplicate_scenarios)[:3]}")
-    expected_set = set(expected_ids)
-    missing = expected_set - set(by_scenario)
-    extra = set(by_scenario) - expected_set
-    if missing:
-        _add(source.issues, f"场景样本缺失: {sorted(missing)[:3]}")
-    if extra:
-        _add(source.issues, f"场景样本包含未知 ID: {sorted(extra)[:3]}")
-    records = document.get("scenarios")
-    if not isinstance(records, list):
+        elif sid in by_scenario:
+            dups.add(sid)
+        else:
+            by_scenario[sid] = sample
+    exp_set = set(expected_ids)
+    for cond, msg in (
+        (bool(dups), f"场景样本重复: {sorted(dups)[:3]}"),
+        (bool(exp_set - set(by_scenario)), f"场景样本缺失: {sorted(exp_set - set(by_scenario))[:3]}"),
+        (bool(set(by_scenario) - exp_set), f"场景样本包含未知 ID: {sorted(set(by_scenario) - exp_set)[:3]}"),
+    ):
+        if cond:
+            _add(source.issues, msg)
+    raw_records = doc.get("scenarios")
+    if not isinstance(raw_records, list):
         _add(source.issues, "场景来源缺少 scenarios 记录")
-        records = []
-    for record in records:
-        if not isinstance(record, dict) or not isinstance(record.get("scenario_id"), str):
-            _add(source.issues, "场景记录非法")
-            continue
-        scenario_id = record["scenario_id"]
-        if scenario_id in source.scenario_records:
-            _add(source.issues, f"场景记录重复: {scenario_id}")
-        source.scenario_records[scenario_id] = record
-    if set(source.scenario_records) != expected_set:
+        raw_records = []
+    source.scenario_records = collect_records(raw_records, "scenario_id", duplicate_msg=lambda sid: f"场景记录重复: {sid}",
+                                              invalid_msg="场景记录非法", issues=source.issues)
+    if set(source.scenario_records) != exp_set:
         _add(source.issues, "场景记录集合与批准场景集不一致")
-    for scenario_id in expected_ids:
-        scenario = scenarios[scenario_id]
-        sample = by_scenario.get(scenario_id)
+    for sid in expected_ids:
+        scenario, sample = scenarios[sid], by_scenario.get(sid)
         if sample is None:
-            aggregate = _empty_aggregate(scenario, "missing", f"scenario:{scenario_id}: 缺少场景样本")
-            source.aggregates[scenario_id] = aggregate
-            source.samples[scenario_id] = ScenarioSample(
-                scenario_id=scenario_id, example_id="", recomputed_state="missing"
-            )
+            source.aggregates[sid] = _empty_aggregate(scenario, "missing", f"scenario:{sid}: 缺少场景样本")
+            source.samples[sid] = ScenarioSample(scenario_id=sid, example_id="", recomputed_state="missing")
             continue
-        checked, aggregate = _load_scenario_sample(
-            sdk=sdk,
-            dataset=dataset,
-            source=source,
-            sample=sample,
-            scenario=scenario,
-            record=source.scenario_records.get(scenario_id),
-        )
-        source.samples[scenario_id] = checked
-        source.aggregates[scenario_id] = aggregate
+        checked, agg = _load_scenario_sample(sdk=sdk, dataset=dataset, source=source, sample=sample, scenario=scenario, record=source.scenario_records.get(sid))
+        source.samples[sid], source.aggregates[sid] = checked, agg
         for issue in checked.issues:
             _add(source.issues, issue)
-    selected = select_scenarios(dataset, expected_ids)
-    plan = build_execution_plan(dataset, selected, source.run_id or "")
+    run_id = source.run_id or ""
     layout = sm.RunLayout(
-        run_dir=source.root or BACKEND,
-        run={},
-        plan=plan,
-        dataset=dataset,
-        dataset_scenarios=scenarios,
-        full_plan=build_execution_plan(dataset, list(dataset.scenarios), source.run_id or ""),
-        aggregates=source.aggregates,
+        run_dir=source.root or BACKEND, run={}, plan=build_execution_plan(dataset, select_scenarios(dataset, expected_ids), run_id),
+        dataset=dataset, dataset_scenarios=scenarios,
+        full_plan=build_execution_plan(dataset, list(dataset.scenarios), run_id), aggregates=source.aggregates,
     )
     coverage = sm._coverage(layout)
-    coverage["status"] = (
-        "complete"
-        if coverage["observed_scenarios"] == coverage["expected_scenarios"]
-        and coverage["observed_events"] == coverage["expected_events"]
-        and coverage["observed_checkpoints"] == coverage["expected_checkpoints"]
-        and coverage["observed_metrics"] == coverage["expected_metrics"]
-        and not coverage["blocked_scenarios"]
-        and not coverage["failed_scenarios"]
-        and not coverage["unmarked_scenarios"]
-        and not coverage["failed_metrics"]
-        and not coverage["applicable_metrics"]
-        and not coverage["unexecuted_metrics"]
-        else "incomplete"
-    )
+    coverage["status"] = "complete" if coverage_complete(coverage) else "incomplete"
     layout.run["coverage"] = coverage
     sm._coverage_issues(layout, coverage)
     for issue in layout.issues:
         _add(source.issues, issue)
     if source.coverage_recorded.get("status") != coverage["status"]:
         _add(source.issues, "场景来源覆盖状态与重算结果不一致")
-    observed = len(
-        [
-            checked
-            for checked in source.samples.values()
-            if checked.recomputed_state == "complete"
-            and checked.recorded_status == "complete"
-            and not checked.incomplete
-        ]
-    )
-    source.recomputed_status = (
-        "complete"
-        if source.available
-        and len(source.samples) == len(expected_ids)
-        and observed == len(expected_ids)
-        and not [issue for issue in source.issues if _is_blocking_scenario_issue(issue)]
-        else "incomplete"
-    )
+    observed = sum(1 for c in source.samples.values() if c.recomputed_state == "complete" and c.recorded_status == "complete" and not c.incomplete)
+    ok = source.available and len(source.samples) == len(expected_ids) and observed == len(expected_ids) and not any(_is_blocking_scenario_issue(i) for i in source.issues)
+    source.recomputed_status = "complete" if ok else "incomplete"
     if source.recorded_status != source.recomputed_status:
         _add(source.issues, "场景来源状态与重算结果不一致")
     try:
@@ -1437,308 +858,161 @@ def load_scenario_source(path: Path, dataset: EvaluationDataset) -> ScenarioSour
                 _add(source.issues, "裁判身份与真实评分证据不一致")
     except Exception as error:
         _add(source.issues, f"裁判身份无法从证据生成: {type(error).__name__}: {error}")
-    metric_identities: dict[str, list[dict]] = {}
-    for evidence in source.evidence:
-        metric_identities.setdefault(evidence.metric, []).append(
-            {
-                "metric_class": evidence.metric_class,
-                "metric_version": evidence.metric_version,
-                "prompt_digest": evidence.prompt_digest,
-                "judge_model": evidence.judge_model,
-            }
-        )
-    source.metric_identities = {
-        metric: sorted(
-            {json.dumps(item, ensure_ascii=False, sort_keys=True) for item in rows}
-        )
-        for metric, rows in metric_identities.items()
-    }
-    for metric, identities in source.metric_identities.items():
-        if len(identities) != 1:
-            _add(source.issues, f"指标 {metric} 存在多个评分身份")
+    metric_ids: dict[str, set[str]] = {}
+    for ev in source.evidence:
+        metric_ids.setdefault(ev.metric, set()).add(json.dumps({
+            "metric_class": ev.metric_class, "metric_version": ev.metric_version,
+            "prompt_digest": ev.prompt_digest, "judge_model": ev.judge_model,
+        }, ensure_ascii=False, sort_keys=True))
+    source.metric_identities = {m: sorted(v) for m, v in metric_ids.items()}
+    for m, ids in source.metric_identities.items():
+        if len(ids) != 1:
+            _add(source.issues, f"指标 {m} 存在多个评分身份")
     return source
-
 
 def _is_blocking_scenario_issue(issue: str) -> bool:
     return not issue.startswith("场景代码身份 与当前工作区不一致")
 
-
 def _retrieval_formal_issues(source: RetrievalSource, dataset: EvaluationDataset) -> list[str]:
-    issues = []
     if not source.available:
         return ["正式检索来源不可用"]
     rm = _retrieval_sdk_module(source.document)
+    issues = []
     if source.purpose != "formal":
         issues.append("正式检索来源必须为 formal")
-    all_ids = {query["query_id"] for query in dataset.queries}
-    if set(source.expected_ids) != all_ids or len(source.expected_ids) != len(dataset.queries):
+    if set(source.expected_ids) != {q["query_id"] for q in dataset.queries} or len(source.expected_ids) != len(dataset.queries):
         issues.append("正式检索必须覆盖全部批准查询")
     if set(source.groups) != set(GROUP_ORDER):
         issues.append("正式检索必须包含 BM25、dense、Hybrid 三组")
     for group in GROUP_ORDER:
-        result = source.groups.get(group)
-        if result is None:
+        res = source.groups.get(group)
+        if res is None:
             issues.append(f"正式检索缺少 {group} 组")
             continue
-        if result.recomputed_status != "complete":
-            issues.append(f"{group} 组不完整")
-        if result.coverage.get("status") != "complete":
-            issues.append(f"{group} 组样本覆盖不完整")
-        if result.metrics is None:
-            issues.append(f"{group} 组缺少指标")
-        if result.unknown_candidates:
-            issues.append(f"{group} 组存在未审阅候选")
-        if not result.index.get("collection") or not result.index.get("manifest_sha256"):
-            issues.append(f"{group} 组缺少物理索引身份")
-        if result.vector_cache_required and not result.vector_cache_identity_sha256:
-            issues.append(f"{group} 组缺少查询向量缓存身份")
-        if not result.experiment.get("experiment_id"):
-            issues.append(f"{group} 组缺少 {_sdk_label(rm)} 实验")
-        if result.concurrency.get("max_in_flight") is None or result.concurrency[
-            "max_in_flight"
-        ] > rm.MAX_CONCURRENCY:
-            issues.append(f"{group} 组并发证据非法")
-        if not result.concurrency.get("overlap_pairs"):
-            issues.append(f"{group} 组未观察到并发重叠")
+        issues.extend(msg for cond, msg in (
+            (res.recomputed_status != "complete", f"{group} 组不完整"),
+            (res.coverage.get("status") != "complete", f"{group} 组样本覆盖不完整"),
+            (res.metrics is None, f"{group} 组缺少指标"),
+            (bool(res.unknown_candidates), f"{group} 组存在未审阅候选"),
+            (not res.index.get("collection") or not res.index.get("manifest_sha256"), f"{group} 组缺少物理索引身份"),
+            (bool(res.vector_cache_required and not res.vector_cache_identity_sha256), f"{group} 组缺少查询向量缓存身份"),
+            (not res.experiment.get("experiment_id"), f"{group} 组缺少 {_sdk_label(rm)} 实验"),
+            (res.concurrency.get("max_in_flight") is None or res.concurrency["max_in_flight"] > rm.MAX_CONCURRENCY, f"{group} 组并发证据非法"),
+            (not res.concurrency.get("overlap_pairs"), f"{group} 组未观察到并发重叠"),
+        ) if cond)
     try:
-        expected_parameters = rm.validated_parameters()
+        expected_params = rm.validated_parameters()
     except Exception:
-        expected_parameters = None
-    if expected_parameters is not None and source.parameters != expected_parameters:
+        expected_params = None
+    if expected_params is not None and source.parameters != expected_params:
         issues.append("正式检索参数与冻结基线不一致")
     return issues
 
-
-def _scenario_formal_issues(
-    source: ScenarioSource,
-    dataset: EvaluationDataset,
-    coverage: dict,
-    generation: dict,
-    assertions: dict,
-) -> list[str]:
-    issues = []
+def _scenario_formal_issues(source: ScenarioSource, dataset: EvaluationDataset, coverage: dict, generation: dict, assertions: dict) -> list[str]:
     if not source.available:
         return ["正式场景来源不可用"]
-    if source.purpose != "formal":
-        issues.append("正式场景来源必须为 formal")
-    if len(source.expected_ids) != len(dataset.scenarios) or set(source.expected_ids) != {
-        scenario["scenario_id"] for scenario in dataset.scenarios
-    }:
-        issues.append("正式场景必须覆盖全部批准场景")
-    if source.coverage_recorded.get("status") != coverage.get("status"):
-        issues.append("正式场景来源覆盖状态与重算结果不一致")
-    if coverage["observed_scenarios"] != coverage["expected_scenarios"]:
-        issues.append("正式场景覆盖不完整")
-    if coverage["observed_events"] != coverage["expected_events"]:
-        issues.append("正式事件覆盖不完整")
-    if coverage["observed_checkpoints"] != coverage["expected_checkpoints"]:
-        issues.append("正式检查点覆盖不完整")
-    if coverage["observed_metrics"] != coverage["expected_metrics"]:
-        issues.append("正式指标覆盖不完整")
-    if coverage["blocked_scenarios"]:
-        issues.append("正式场景存在 blocked")
-    if coverage["failed_scenarios"]:
-        issues.append("正式场景存在 failed")
-    if coverage["unmarked_scenarios"]:
-        issues.append("正式场景存在状态不明")
-    if assertions["failed"]:
-        issues.append("正式场景存在失败断言")
-    if assertions["missing"]:
-        issues.append("正式场景存在未执行断言")
+    sdk = _scenario_sdk_module(source.document)
+    issues = [msg for cond, msg in (
+        (source.purpose != "formal", "正式场景来源必须为 formal"),
+        (len(source.expected_ids) != len(dataset.scenarios) or set(source.expected_ids) != {s["scenario_id"] for s in dataset.scenarios}, "正式场景必须覆盖全部批准场景"),
+        (source.coverage_recorded.get("status") != coverage.get("status"), "正式场景来源覆盖状态与重算结果不一致"),
+        (coverage["observed_scenarios"] != coverage["expected_scenarios"], "正式场景覆盖不完整"),
+        (coverage["observed_events"] != coverage["expected_events"], "正式事件覆盖不完整"),
+        (coverage["observed_checkpoints"] != coverage["expected_checkpoints"], "正式检查点覆盖不完整"),
+        (coverage["observed_metrics"] != coverage["expected_metrics"], "正式指标覆盖不完整"),
+        (bool(coverage["blocked_scenarios"]), "正式场景存在 blocked"),
+        (bool(coverage["failed_scenarios"]), "正式场景存在 failed"),
+        (bool(coverage["unmarked_scenarios"]), "正式场景存在状态不明"),
+        (bool(assertions["failed"]), "正式场景存在失败断言"),
+        (bool(assertions["missing"]), "正式场景存在未执行断言"),
+    ) if cond]
     for metric, row in generation["metrics"].items():
-        if row["failed_checkpoints"]:
-            issues.append(f"正式生成指标 {metric} 存在失败检查点")
-        if row["applicable_checkpoints"]:
-            issues.append(f"正式生成指标 {metric} 存在尚无结果的适用检查点")
-        if row["missing_checkpoints"]:
-            issues.append(f"正式生成指标 {metric} 存在未执行检查点")
-        if row["succeeded_checkpoints"] + row["not_applicable_checkpoints"] != row[
-            "expected_checkpoints"
-        ]:
-            issues.append(f"正式生成指标 {metric} 分母不完整")
-    for scenario_id, checked in source.samples.items():
-        if checked.recomputed_state != "complete":
-            issues.append(f"正式场景 {scenario_id} 未完成")
-        if checked.incomplete:
-            issues.append(f"正式场景 {scenario_id} 评分不完整")
-        if checked.recorded_status != "complete":
-            issues.append(f"正式场景 {scenario_id} 来源状态不为 complete")
-        if checked.run_error:
-            issues.append(f"正式场景 {scenario_id} 存在运行错误")
-        if checked.execution_status != "completed":
-            issues.append(f"正式场景 {scenario_id} 执行未完成")
-        if checked.feedback.get("scenario_status") != 1.0:
-            issues.append(f"正式场景 {scenario_id} scenario_status 不为成功")
+        issues.extend(msg for cond, msg in (
+            (bool(row["failed_checkpoints"]), f"正式生成指标 {metric} 存在失败检查点"),
+            (bool(row["applicable_checkpoints"]), f"正式生成指标 {metric} 存在尚无结果的适用检查点"),
+            (bool(row["missing_checkpoints"]), f"正式生成指标 {metric} 存在未执行检查点"),
+            (row["succeeded_checkpoints"] + row["not_applicable_checkpoints"] != row["expected_checkpoints"], f"正式生成指标 {metric} 分母不完整"),
+        ) if cond)
+    for sid, c in source.samples.items():
+        issues.extend(msg for cond, msg in (
+            (c.recomputed_state != "complete", f"正式场景 {sid} 未完成"),
+            (bool(c.incomplete), f"正式场景 {sid} 评分不完整"),
+            (c.recorded_status != "complete", f"正式场景 {sid} 来源状态不为 complete"),
+            (bool(c.run_error), f"正式场景 {sid} 存在运行错误"),
+            (c.execution_status != "completed", f"正式场景 {sid} 执行未完成"),
+            (c.feedback.get("scenario_status") != 1.0, f"正式场景 {sid} scenario_status 不为成功"),
+        ) if cond)
     if source.run_judge_identity is None:
         issues.append("正式场景缺少真实裁判身份证据")
-    for metric, identities in source.metric_identities.items():
-        if len(identities) != 1:
-            issues.append(f"正式场景指标 {metric} 存在身份冲突")
-    if not source.index.get("collection") or not source.index.get("manifest_sha256"):
-        issues.append("正式场景缺少物理索引身份")
-    sdk = _scenario_sdk_module(source.document)
-    if not source.experiment.get("id"):
-        issues.append(f"正式场景缺少 {_sdk_label(sdk)} 实验")
-    if source.concurrency.get("max_in_flight") is None or source.concurrency[
-        "max_in_flight"
-    ] > sdk.MAX_CONCURRENCY:
-        issues.append("正式场景并发证据非法")
-    if not source.concurrency.get("overlap_pairs"):
-        issues.append("正式场景未观察到并发重叠")
-    generation_model = source.generation.get("model")
-    try:
-        parsed_model = json.loads(generation_model) if isinstance(generation_model, str) else None
-    except ValueError:
-        parsed_model = None
-    if not isinstance(parsed_model, dict) or not parsed_model.get("model"):
-        issues.append("正式场景缺少生成模型身份")
+    issues.extend(f"正式场景指标 {m} 存在身份冲突" for m, ids in source.metric_identities.items() if len(ids) != 1)
+    issues.extend(msg for cond, msg in (
+        (not source.index.get("collection") or not source.index.get("manifest_sha256"), "正式场景缺少物理索引身份"),
+        (not source.experiment.get("id"), f"正式场景缺少 {_sdk_label(sdk)} 实验"),
+        (source.concurrency.get("max_in_flight") is None or source.concurrency["max_in_flight"] > sdk.MAX_CONCURRENCY, "正式场景并发证据非法"),
+        (not source.concurrency.get("overlap_pairs"), "正式场景未观察到并发重叠"),
+        (not parse_json_dict(source.generation.get("model")).get("model"), "正式场景缺少生成模型身份"),
+    ) if cond)
     return issues
 
-
-def _combined_issues(
-    retrieval: RetrievalSource, scenario: ScenarioSource
-) -> list[str]:
-    issues = []
-    if retrieval.available and scenario.available:
-        if retrieval.dataset_identity != scenario.dataset_identity:
-            issues.append("检索与场景数据身份不一致")
-        if retrieval.code_identity.get("head") != scenario.code_identity.get("commit"):
-            issues.append("检索与场景代码提交不一致")
-        if retrieval.parameters.get("threshold") != 0.0:
-            issues.append("检索门槛与冻结基线不一致")
-        scenario_index = {
-            "collection": scenario.index.get("collection"),
-            "manifest_sha256": scenario.index.get("manifest_sha256"),
-        }
-        for group, result in retrieval.groups.items():
-            group_index = {
-                "collection": result.index.get("collection"),
-                "manifest_sha256": result.index.get("manifest_sha256"),
-            }
-            if group_index != scenario_index:
-                issues.append(f"{group} 组物理索引与场景运行不一致")
-    if retrieval.available and scenario.available:
-        if retrieval.document.get("max_concurrency") != scenario.document.get(
-            "max_concurrency"
-        ):
-            issues.append("检索与场景并发配置不一致")
-        if retrieval.document.get("num_repetitions") != scenario.document.get(
-            "num_repetitions"
-        ):
-            issues.append("检索与场景重复次数不一致")
-    return issues
-
+def _combined_issues(retrieval: RetrievalSource, scenario: ScenarioSource) -> list[str]:
+    if not (retrieval.available and scenario.available):
+        return []
+    return combined_source_issues(
+        retrieval.dataset_identity, scenario.dataset_identity, retrieval.code_identity, scenario.code_identity,
+        retrieval.parameters, retrieval.groups, scenario.index, retrieval.document, scenario.document,
+    )
 
 def _scenario_protocol(path: Path) -> tuple[int, str] | None:
-    root, file, error = _resolve_source(path, "sdk-run.json")
+    _, file, error = _resolve_source(path, "sdk-run.json")
     if error:
         return None
-    document, error = _read_json(file)
-    if error or not isinstance(document, dict):
+    doc, error = _read_json(file)
+    if error or not isinstance(doc, dict):
         return None
-    sdk = _scenario_sdk_module(document)
+    sdk = _scenario_sdk_module(doc)
     try:
-        version = sdk.feedback_version(document)
-        mode = sdk.run_scoring_mode(document)
+        version, mode = sdk.feedback_version(doc), sdk.run_scoring_mode(doc)
     except (lss.ScenarioSDKError, lfs.ScenarioSDKError) as error:
         raise SDKSummaryError(str(error)) from None
     if mode == "external" and version != sdk.EXTERNAL_FEEDBACK_VERSION:
         raise SDKSummaryError("外部评分模式与反馈版本不一致")
     return version, mode
 
-
-def _external_combined_issues(
-    retrieval: RetrievalSource, source: es.ExternalScenarioSource
-) -> list[str]:
-    issues = []
+def _external_combined_issues(retrieval: RetrievalSource, source: es.ExternalScenarioSource) -> list[str]:
     if not retrieval.available or source.root is None:
-        return issues
-    document = source.document
-    if retrieval.dataset_identity != document.get("dataset"):
-        issues.append("检索与场景数据身份不一致")
-    code = document.get("code_identity") or {}
-    if retrieval.code_identity.get("head") != code.get("commit"):
-        issues.append("检索与场景代码提交不一致")
-    if retrieval.parameters.get("threshold") != 0.0:
-        issues.append("检索门槛与冻结基线不一致")
-    scenario_index = {
-        "collection": (document.get("index") or {}).get("collection"),
-        "manifest_sha256": (document.get("index") or {}).get("manifest_sha256"),
+        return []
+    doc = source.document
+    return combined_source_issues(
+        retrieval.dataset_identity, doc.get("dataset"), retrieval.code_identity, doc.get("code_identity") or {},
+        retrieval.parameters, retrieval.groups, doc.get("index") or {}, retrieval.document, doc,
+    )
+
+def _retrieval_view_update(retrieval: RetrievalSource) -> dict:
+    return {
+        "groups": {g: _group_summary(r) for g, r in retrieval.groups.items()},
+        "overall_status": retrieval.recomputed_status,
+        "all_groups_complete": set(retrieval.groups) >= set(GROUP_ORDER) and all(
+            r.recomputed_status == "complete" for g, r in retrieval.groups.items() if g in GROUP_ORDER or g in OPTIONAL_GROUPS
+        ),
+        "expected_groups": [*GROUP_ORDER, *OPTIONAL_GROUPS],
     }
-    for group, result in retrieval.groups.items():
-        group_index = {
-            "collection": result.index.get("collection"),
-            "manifest_sha256": result.index.get("manifest_sha256"),
-        }
-        if group_index != scenario_index:
-            issues.append(f"{group} 组物理索引与场景运行不一致")
-    if retrieval.document.get("max_concurrency") != document.get(
-        "max_concurrency"
-    ):
-        issues.append("检索与场景并发配置不一致")
-    if retrieval.document.get("num_repetitions") != document.get(
-        "num_repetitions"
-    ):
-        issues.append("检索与场景重复次数不一致")
-    return issues
 
-
-def _external_retrieval_view(
-    retrieval: RetrievalSource,
-    dataset: EvaluationDataset,
-    source: es.ExternalScenarioSource,
-) -> tuple[dict, list[str]]:
-    selected_ids = [
-        scenario_id
-        for scenario_id in source.expected_scenario_ids
-        if scenario_id
-        in {scenario["scenario_id"] for scenario in dataset.scenarios}
-    ]
-    selected = select_scenarios(dataset, selected_ids)
+def _external_retrieval_view(retrieval: RetrievalSource, dataset: EvaluationDataset, source: es.ExternalScenarioSource) -> tuple[dict, list[str]]:
+    valid_ids = {s["scenario_id"] for s in dataset.scenarios}
     run_id = source.run_id or ""
     layout = sm.RunLayout(
-        run_dir=source.root or BACKEND,
-        run={},
-        plan=build_execution_plan(dataset, selected, run_id),
-        dataset=dataset,
-        dataset_scenarios={
-            item["scenario_id"]: item for item in dataset.scenarios
-        },
-        full_plan=build_execution_plan(dataset, list(dataset.scenarios), run_id),
-        aggregates={},
+        run_dir=source.root or BACKEND, run={},
+        plan=build_execution_plan(dataset, select_scenarios(dataset, [sid for sid in source.expected_scenario_ids if sid in valid_ids]), run_id),
+        dataset=dataset, dataset_scenarios={i["scenario_id"]: i for i in dataset.scenarios},
+        full_plan=build_execution_plan(dataset, list(dataset.scenarios), run_id), aggregates={},
     )
     summary = sm._retrieval_summary(layout, [])
     first_group = next(iter(retrieval.groups.values()), None)
-    searches = 0
-    with_search = 0
-    if source.evidence is not None:
-        for row in source.evidence.scenarios:
-            searches += len(row.execution.retrieval)
-            if row.execution.retrieval:
-                with_search += 1
-    summary.update(
-        {
-            "searches": searches,
-            "scenarios_with_search": with_search,
-            "experiment": retrieval.document.get("experiment"),
-            "rerank": retrieval.document.get("rerank_identity"),
-            "index": None if first_group is None else first_group.index,
-            "groups": {
-                group: _group_summary(result)
-                for group, result in retrieval.groups.items()
-            },
-            "overall_status": retrieval.recomputed_status,
-            "all_groups_complete": (
-                set(retrieval.groups) >= set(GROUP_ORDER)
-                and all(
-                    result.recomputed_status == "complete"
-                    for group, result in retrieval.groups.items()
-                    if group in GROUP_ORDER or group in OPTIONAL_GROUPS
-                )
-            ),
-            "expected_groups": [*GROUP_ORDER, *OPTIONAL_GROUPS],
-        }
-    )
+    searches = sum(len(r.execution.retrieval) for r in (source.evidence.scenarios if source.evidence else ()))
+    with_search = sum(1 for r in (source.evidence.scenarios if source.evidence else ()) if r.execution.retrieval)
+    summary.update({"searches": searches, "scenarios_with_search": with_search, "experiment": retrieval.document.get("experiment"),
+                    "rerank": retrieval.document.get("rerank_identity"), "index": None if first_group is None else first_group.index,
+                    **_retrieval_view_update(retrieval)})
     blocking = list(retrieval.issues)
     if source.purpose == "formal":
         if not retrieval.available:
@@ -1750,67 +1024,26 @@ def _external_retrieval_view(
     blocking.extend(_external_combined_issues(retrieval, source))
     return summary, sorted(set(blocking))
 
-
-def build_summary(
-    retrieval_path: Path,
-    scenario_path: Path,
-    dataset_path: Path,
-    *,
-    scope: str = "auto",
-) -> dict:
+def build_summary(retrieval_path: Path, scenario_path: Path, dataset_path: Path, *, scope: str = "auto") -> dict:
     dataset = load_for_evaluation(dataset_path)
     retrieval = load_retrieval_source(retrieval_path, dataset)
     protocol = _scenario_protocol(scenario_path)
     if protocol is not None and protocol[1] == "external":
-        source_path = (
-            scenario_path
-            if scenario_path.is_dir()
-            else scenario_path.parent
-        )
-        source = es.load_external_scenario_source(source_path, dataset)
-        retrieval_summary, retrieval_blocking = _external_retrieval_view(
-            retrieval, dataset, source
-        )
-        return es.build_summary(
-            source,
-            scope=scope,
-            retrieval=retrieval_summary,
-            retrieval_blocking=retrieval_blocking,
-        )
+        source = es.load_external_scenario_source(scenario_path if scenario_path.is_dir() else scenario_path.parent, dataset)
+        ret_summary, ret_blocking = _external_retrieval_view(retrieval, dataset, source)
+        return es.build_summary(source, scope=scope, retrieval=ret_summary, retrieval_blocking=ret_blocking)
     scenario = load_scenario_source(scenario_path, dataset)
-    selected = select_scenarios(dataset, scenario.expected_ids)
     run_id = scenario.run_id or ""
-    plan = build_execution_plan(dataset, selected, run_id)
-    full_plan = build_execution_plan(dataset, list(dataset.scenarios), run_id)
     layout = sm.RunLayout(
-        run_dir=scenario.root or BACKEND,
-        run={},
-        plan=plan,
-        dataset=dataset,
-        dataset_scenarios={
-            item["scenario_id"]: item for item in dataset.scenarios
-        },
-        full_plan=full_plan,
-        aggregates=scenario.aggregates,
+        run_dir=scenario.root or BACKEND, run={},
+        plan=build_execution_plan(dataset, select_scenarios(dataset, scenario.expected_ids), run_id),
+        dataset=dataset, dataset_scenarios={i["scenario_id"]: i for i in dataset.scenarios},
+        full_plan=build_execution_plan(dataset, list(dataset.scenarios), run_id), aggregates=scenario.aggregates,
     )
     for issue in retrieval.issues + scenario.issues:
         _add(layout.issues, issue)
-    generation = sm._aggregate(layout)
-    coverage = sm._coverage(layout)
-    coverage["status"] = (
-        "complete"
-        if coverage["observed_scenarios"] == coverage["expected_scenarios"]
-        and coverage["observed_events"] == coverage["expected_events"]
-        and coverage["observed_checkpoints"] == coverage["expected_checkpoints"]
-        and coverage["observed_metrics"] == coverage["expected_metrics"]
-        and not coverage["blocked_scenarios"]
-        and not coverage["failed_scenarios"]
-        and not coverage["unmarked_scenarios"]
-        and not coverage["failed_metrics"]
-        and not coverage["applicable_metrics"]
-        and not coverage["unexecuted_metrics"]
-        else "incomplete"
-    )
+    generation, coverage = sm._aggregate(layout), sm._coverage(layout)
+    coverage["status"] = "complete" if coverage_complete(coverage) else "incomplete"
     layout.run["coverage"] = coverage
     sm._coverage_issues(layout, coverage)
     assertions = sm._assertion_summary(layout)
@@ -1819,19 +1052,11 @@ def build_summary(
     if assertions["missing"]:
         _add(layout.issues, "assertion:存在未执行的确定性断言")
     for metric, row in generation["metrics"].items():
-        if row["failed_checkpoints"]:
-            _add(layout.issues, f"generation:{metric} 存在失败检查点")
-        if row["applicable_checkpoints"]:
-            _add(layout.issues, f"generation:{metric} 存在尚无结果的适用检查点")
-        if row["missing_checkpoints"]:
-            _add(layout.issues, f"generation:{metric} 存在未执行检查点")
+        for key, label in (("failed_checkpoints", "失败"), ("applicable_checkpoints", "尚无结果的适用"), ("missing_checkpoints", "未执行")):
+            if row[key]:
+                _add(layout.issues, f"generation:{metric} 存在{label}检查点")
     scope_name, plan_formal = sm._scope(layout, scope)
-    formal = (
-        plan_formal
-        and scope_name == "formal"
-        and retrieval.purpose == "formal"
-        and scenario.purpose == "formal"
-    )
+    formal = plan_formal and scope_name == "formal" and retrieval.purpose == "formal" and scenario.purpose == "formal"
     if not formal:
         _add(layout.issues, "release:来源未满足正式全量范围")
     if scenario.available and retrieval.available:
@@ -1841,748 +1066,250 @@ def build_summary(
         for issue in _retrieval_formal_issues(retrieval, dataset):
             _add(layout.issues, issue)
     if scenario.available and scenario.purpose == "formal":
-        for issue in _scenario_formal_issues(
-            scenario, dataset, coverage, generation, assertions
-        ):
+        for issue in _scenario_formal_issues(scenario, dataset, coverage, generation, assertions):
             _add(layout.issues, issue)
-    for aggregate in layout.aggregates.values():
-        for issue in aggregate.issues:
+    for agg in layout.aggregates.values():
+        for issue in agg.issues:
             _add(layout.issues, issue)
     blocking = sorted(set(layout.issues))
-    all_groups_complete = (
-        set(retrieval.groups) >= set(GROUP_ORDER)
-        and all(
-            result.recomputed_status == "complete"
-            for group, result in retrieval.groups.items()
-            if group in GROUP_ORDER or group in OPTIONAL_GROUPS
-        )
-    )
-    scenario_retrieval = sm._retrieval_summary(
-        layout, scenario.retrieval_records
-    )
-    scenario_retrieval.update(
-        {
-            "groups": {
-                group: _group_summary(result)
-                for group, result in retrieval.groups.items()
-            },
-            "overall_status": retrieval.recomputed_status,
-            "all_groups_complete": all_groups_complete,
-            "expected_groups": [*GROUP_ORDER, *OPTIONAL_GROUPS],
-        }
-    )
+    scenario_retrieval = {**sm._retrieval_summary(layout, scenario.retrieval_records), **_retrieval_view_update(retrieval)}
     scenario_rows = sm._scenario_rows(layout)
-    for scenario_id, checked in scenario.samples.items():
-        if checked.artifact is None:
-            continue
-        scenario_rows[scenario_id]["assertion_checkpoints"] = [
-            {
-                "checkpoint_id": checkpoint.checkpoint_id,
-                "event_id": checkpoint.event_id,
-                "passed": sum(1 for outcome in checkpoint.outcomes if outcome.passed),
-                "failed": sum(1 for outcome in checkpoint.outcomes if not outcome.passed),
-                "binding_error": checkpoint.binding_error,
-                "runner_error": checkpoint.runner_error,
-            }
-            for checkpoint in checked.artifact.assertions
-        ]
-    sdk = _sdk_evidence(retrieval, scenario, dataset)
-    summary = {
-        "schema": SUMMARY_SCHEMA,
-        "run_id": f"{retrieval.run_id or 'missing'}|{scenario.run_id or 'missing'}",
-        "scope": scope_name,
-        "formal_scope": formal,
-        "generated_at": datetime.now(UTC).isoformat(),
-        "sources": {
-            "retrieval": _source_summary(retrieval, dataset),
-            "scenario": _source_summary(scenario, dataset),
-        },
-        "run": {
-            "purpose": scenario.purpose,
-            "started_at": scenario.started_at,
-            "finished_at": scenario.finished_at,
-            "dataset": scenario.dataset_identity,
-            "identity": {
-                "code": scenario.code_identity,
-                "retrieval_code": retrieval.code_identity,
-                "generation": scenario.generation,
-                "judge": scenario.judge,
-                "judge_evidence": scenario.run_judge_identity,
-                "metric_identities": scenario.metric_identities,
-                "index": scenario.index,
-                "retrieval_index": {
-                    group: result.index for group, result in retrieval.groups.items()
-                },
-            },
-            "blocked": coverage["blocked_scenarios"],
-            "failed": coverage["failed_scenarios"],
-            "incomplete": [
-                f"{scenario_id}:{item}"
-                for scenario_id, checked in scenario.samples.items()
-                for item in checked.incomplete
-            ],
-            "context_gaps": [
-                f"{scenario_id}:{gap.reason}"
-                for scenario_id, checked in scenario.samples.items()
-                if checked.artifact is not None
-                for gap in checked.artifact.context_gaps
-            ],
-        },
-        "coverage": coverage,
-        "generation": generation,
-        "assertions": assertions,
-        "retrieval": scenario_retrieval,
-        "scenarios": scenario_rows,
-        "evidence": {
-            "judge_records": len(scenario.evidence),
-            "attempt_models": sorted(scenario.attempt_models),
-            "scoring_artifacts": len(
-                [checked for checked in scenario.samples.values() if checked.artifact]
-            ),
-            "execution_artifacts": len(
-                [checked for checked in scenario.samples.values() if checked.execution]
-            ),
-            "retrieval_groups": len(retrieval.groups),
-            "retrieval_samples": sum(
-                len(result.samples) for result in retrieval.groups.values()
-            ),
-        },
-        "sdk": sdk,
-        "warnings": sorted(set(layout.warnings)),
-        "release": {
-            "effective": formal and not blocking,
-            "blocking_issues": blocking,
-        },
-    }
-    return summary
-
+    for sid, c in scenario.samples.items():
+        if c.artifact is not None:
+            scenario_rows[sid]["assertion_checkpoints"] = [
+                {"checkpoint_id": cp.checkpoint_id, "event_id": cp.event_id,
+                 "passed": sum(1 for o in cp.outcomes if o.passed), "failed": sum(1 for o in cp.outcomes if not o.passed),
+                 "binding_error": cp.binding_error, "runner_error": cp.runner_error}
+                for cp in c.artifact.assertions
+            ]
+    return {"schema": SUMMARY_SCHEMA, "run_id": f"{retrieval.run_id or 'missing'}|{scenario.run_id or 'missing'}", "scope": scope_name, "formal_scope": formal, "generated_at": datetime.now(UTC).isoformat(), "sources": {"retrieval": _source_summary(retrieval, dataset), "scenario": _source_summary(scenario, dataset)}, "run": {"purpose": scenario.purpose, "started_at": scenario.started_at, "finished_at": scenario.finished_at, "dataset": scenario.dataset_identity, "identity": {"code": scenario.code_identity, "retrieval_code": retrieval.code_identity, "generation": scenario.generation, "judge": scenario.judge, "judge_evidence": scenario.run_judge_identity, "metric_identities": scenario.metric_identities, "index": scenario.index, "retrieval_index": {g: r.index for g, r in retrieval.groups.items()}}, "blocked": coverage["blocked_scenarios"], "failed": coverage["failed_scenarios"], "incomplete": [f"{sid}:{i}" for sid, c in scenario.samples.items() for i in c.incomplete], "context_gaps": [f"{sid}:{g.reason}" for sid, c in scenario.samples.items() if c.artifact is not None for g in c.artifact.context_gaps]}, "coverage": coverage, "generation": generation, "assertions": assertions, "retrieval": scenario_retrieval, "scenarios": scenario_rows, "evidence": {"judge_records": len(scenario.evidence), "attempt_models": sorted(scenario.attempt_models), "scoring_artifacts": sum(1 for c in scenario.samples.values() if c.artifact), "execution_artifacts": sum(1 for c in scenario.samples.values() if c.execution), "retrieval_groups": len(retrieval.groups), "retrieval_samples": sum(len(r.samples) for r in retrieval.groups.values())}, "sdk": _sdk_evidence(retrieval, scenario, dataset), "warnings": sorted(set(layout.warnings)), "release": {"effective": formal and not blocking, "blocking_issues": blocking}}
 
 def _group_summary(result: RetrievalGroupResult) -> dict:
     return {
-        "status": (
-            "blocked_unreviewed_candidates"
-            if result.unknown_candidates
-            else result.recomputed_status
-        ),
-        "recomputed_status": result.recomputed_status,
-        "recorded_status": result.recorded_status,
-        "error": result.error,
-        "coverage": result.coverage,
-        "metrics": result.metrics,
-        "index": result.index,
-        "vector_cache_identity_sha256": result.vector_cache_identity_sha256,
-        "vector_cache_required": result.vector_cache_required,
-        "experiment": result.experiment,
-        "concurrency": result.concurrency,
-        "milvus_rpc": result.milvus_rpc,
-        "latency": result.latency,
-        "unknown_candidates": result.unknown_candidates,
-        "issues": result.issues,
+        "status": "blocked_unreviewed_candidates" if result.unknown_candidates else result.recomputed_status,
+        **{k: getattr(result, k) for k in ("recomputed_status", "recorded_status", "error", "coverage", "metrics", "index",
+                                           "vector_cache_identity_sha256", "vector_cache_required", "experiment", "concurrency",
+                                           "milvus_rpc", "latency", "unknown_candidates", "issues")},
     }
-
 
 def _source_summary(source: RetrievalSource | ScenarioSource, dataset: EvaluationDataset) -> dict:
-    kind = "retrieval" if isinstance(source, RetrievalSource) else "scenario"
-    groups = {}
-    if isinstance(source, RetrievalSource):
-        groups = {
-            group: {
-                "status": result.recomputed_status,
-                "recorded_status": result.recorded_status,
-                "coverage": result.coverage,
-                "error": result.error,
-                "experiment": result.experiment,
-            }
-            for group, result in source.groups.items()
-        }
+    is_ret = isinstance(source, RetrievalSource)
+    groups = {} if not is_ret else {
+        g: {"status": r.recomputed_status, "recorded_status": r.recorded_status, "coverage": r.coverage, "error": r.error, "experiment": r.experiment}
+        for g, r in source.groups.items()
+    }
     return {
-        "kind": kind,
-        "path": _display_path(source.path),
-        "root": _display_path(source.root),
-        "available": source.available,
-        "platform": source.platform,
-        "run_id": source.run_id,
-        "purpose": source.purpose,
-        "recorded_status": source.recorded_status,
-        "recomputed_status": source.recomputed_status,
-        "started_at": source.started_at,
-        "finished_at": source.finished_at,
-        "experiment": source.experiment if isinstance(source, ScenarioSource) else None,
-        "parameters": source.parameters if isinstance(source, RetrievalSource) else None,
-        "max_concurrency": source.document.get("max_concurrency"),
-        "num_repetitions": source.document.get("num_repetitions"),
-        "feedback_version": (
-            source.feedback_version
-            if isinstance(source, ScenarioSource)
-            else None
-        ),
-        "dataset_identity": source.dataset_identity,
-        "code_identity": source.code_identity,
-        "groups": groups,
-        "issues": source.issues,
+        "kind": "retrieval" if is_ret else "scenario", "path": _display_path(source.path), "root": _display_path(source.root),
+        **{k: getattr(source, k) for k in ("available", "platform", "run_id", "purpose", "recorded_status", "recomputed_status", "started_at", "finished_at")},
+        "experiment": None if is_ret else source.experiment, "parameters": source.parameters if is_ret else None,
+        "max_concurrency": source.document.get("max_concurrency"), "num_repetitions": source.document.get("num_repetitions"),
+        "feedback_version": None if is_ret else source.feedback_version,
+        "dataset_identity": source.dataset_identity, "code_identity": source.code_identity, "groups": groups, "issues": source.issues,
     }
 
-
-def _sdk_evidence(
-    retrieval: RetrievalSource, scenario: ScenarioSource, dataset: EvaluationDataset
-) -> dict:
-    rm = _retrieval_sdk_module(retrieval.document)
-    smod = _scenario_sdk_module(scenario.document)
-    group_evidence = {}
-    for group, result in retrieval.groups.items():
-        group_evidence[group] = {
-            "latency": result.latency,
-            "requests": {
-                "target_calls": result.concurrency.get("calls"),
-                "milvus_rpc_calls": result.milvus_rpc.get("calls"),
-            },
-            "concurrency": {
-                key: result.concurrency.get(key)
-                for key in ("calls", "max_in_flight", "overlap_pairs")
-            },
-            "experiment": result.experiment,
-            "remote_feedback_tolerance": rm.REMOTE_SCORE_TOLERANCE,
-            "max_feedback_difference": max(
-                (
-                    abs(result.remote_feedback[qid][key] - value)
-                    for qid, values in result.local_scores.items()
-                    for key, value in values.items()
-                    if key in result.remote_feedback.get(qid, {})
-                ),
-                default=None,
-            ),
-        }
-    model_calls = 0
-    tool_calls = 0
-    input_tokens = 0
-    output_tokens = 0
+def _sdk_evidence(retrieval: RetrievalSource, scenario: ScenarioSource, dataset: EvaluationDataset) -> dict:
+    rm, smod = _retrieval_sdk_module(retrieval.document), _scenario_sdk_module(scenario.document)
+    group_ev = {
+        g: {
+            "latency": r.latency,
+            "requests": {"target_calls": r.concurrency.get("calls"), "milvus_rpc_calls": r.milvus_rpc.get("calls")},
+            "concurrency": {k: r.concurrency.get(k) for k in ("calls", "max_in_flight", "overlap_pairs")},
+            "experiment": r.experiment, "remote_feedback_tolerance": rm.REMOTE_SCORE_TOLERANCE,
+            "max_feedback_difference": max((abs(r.remote_feedback[q][k] - v) for q, vals in r.local_scores.items()
+                                            for k, v in vals.items() if k in r.remote_feedback.get(q, {})), default=None),
+        } for g, r in retrieval.groups.items()
+    }
+    model_calls = tool_calls = input_tokens = output_tokens = 0
     token_seen = False
-    for checked in scenario.samples.values():
-        if checked.artifact is None:
+    for c in scenario.samples.values():
+        if c.artifact is None:
             continue
-        for event in checked.artifact.events:
-            model_calls += len(event.model_calls)
-            tool_calls += len(event.tool_calls)
-            for call in event.model_calls:
+        for ev in c.artifact.events:
+            model_calls += len(ev.model_calls)
+            tool_calls += len(ev.tool_calls)
+            for call in ev.model_calls:
                 if call.input_tokens is not None:
                     input_tokens += call.input_tokens
                     token_seen = True
                 if call.output_tokens is not None:
                     output_tokens += call.output_tokens
                     token_seen = True
-    judge_calls = sum(len(evidence.judge_calls) for evidence in scenario.evidence)
-    chain_steps = sum(len(evidence.chain_steps) for evidence in scenario.evidence)
-    return {
-        "retrieval": {
-            "started_at": retrieval.started_at,
-            "finished_at": retrieval.finished_at,
-            "duration_seconds": _duration_seconds(
-                retrieval.started_at, retrieval.finished_at
-            ),
-            "groups": group_evidence,
-            "remote_verification": (
-                "来源记录 coverage/parity；"
-                f"本次未重连 {_sdk_label(rm)}"
-            ),
-        },
-        "scenario": {
-            "started_at": scenario.started_at,
-            "finished_at": scenario.finished_at,
-            "duration_seconds": _duration_seconds(
-                scenario.started_at, scenario.finished_at
-            ),
-            "latency": _latency_report(
-                [
-                    {
-                        "run_start_time": checked.run_start_time,
-                        "run_end_time": checked.run_end_time,
-                    }
-                    for checked in scenario.samples.values()
-                    if checked.run_start_time and checked.run_end_time
-                ]
-            ),
-            "requests": {
-                "target_calls": scenario.concurrency.get("calls"),
-                "model_calls": model_calls,
-                "tool_calls": tool_calls,
-                "judge_calls": judge_calls,
-                "judge_chain_steps": chain_steps,
-            },
-            "usage": {
-                "input_tokens": input_tokens if token_seen else None,
-                "output_tokens": output_tokens if token_seen else None,
-            },
-            "concurrency": {
-                key: scenario.concurrency.get(key)
-                for key in ("calls", "max_in_flight", "overlap_pairs")
-            },
-            "experiment": scenario.experiment,
-            "remote_verification": (
-                "来源记录 coverage/与本地评分一致性；"
-                f"本次未重连 {_sdk_label(smod)}"
-            ),
-        },
-        "dataset": dataset.identity(),
-    }
-
-
-def _value(value: Any) -> str:
-    if value is None:
-        return "未采集"
-    if isinstance(value, bool):
-        return "是" if value else "否"
-    if isinstance(value, float):
-        return repr(value)
-    return str(value)
-
+    return {"retrieval": {"started_at": retrieval.started_at, "finished_at": retrieval.finished_at, "duration_seconds": _duration_seconds(retrieval.started_at, retrieval.finished_at), "groups": group_ev, "remote_verification": f"来源记录 coverage/parity；本次未重连 {_sdk_label(rm)}"}, "scenario": {"started_at": scenario.started_at, "finished_at": scenario.finished_at, "duration_seconds": _duration_seconds(scenario.started_at, scenario.finished_at), "latency": _latency_report([{"run_start_time": c.run_start_time, "run_end_time": c.run_end_time} for c in scenario.samples.values() if c.run_start_time and c.run_end_time]), "requests": {"target_calls": scenario.concurrency.get("calls"), "model_calls": model_calls, "tool_calls": tool_calls, "judge_calls": sum(len(e.judge_calls) for e in scenario.evidence), "judge_chain_steps": sum(len(e.chain_steps) for e in scenario.evidence)}, "usage": {"input_tokens": input_tokens if token_seen else None, "output_tokens": output_tokens if token_seen else None}, "concurrency": {k: scenario.concurrency.get(k) for k in ("calls", "max_in_flight", "overlap_pairs")}, "experiment": scenario.experiment, "remote_verification": f"来源记录 coverage/与本地评分一致性；本次未重连 {_sdk_label(smod)}"}, "dataset": dataset.identity()}
 
 def _table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> list[str]:
-    lines = [
-        "| " + " | ".join(headers) + " |",
-        "|" + "---|" * len(headers),
-    ]
-    lines.extend("| " + " | ".join(_value(cell) for cell in row) + " |" for row in rows)
-    return lines
-
+    return md_table(headers, rows, _value)
 
 def _metric_cells(stats: dict | None) -> list[Any]:
-    stats = stats or {}
-    return [
-        stats.get("with_labels", 0),
-        stats.get("empty_expectation_queries", 0),
-        stats.get("recall@20"),
-        stats.get("hit@5"),
-        stats.get("mrr@5"),
-        stats.get("ndcg@5"),
-        stats.get("precision@5"),
-        stats.get("false_return_rate"),
-    ]
-
+    s = stats or {}
+    return [s.get("with_labels", 0), s.get("empty_expectation_queries", 0),
+            *(s.get(k) for k in ("recall@20", "hit@5", "mrr@5", "ndcg@5", "precision@5", "false_return_rate"))]
 
 def _metric_row(name: str, stats: dict | None, status: str | None = None) -> list[Any]:
     cells = _metric_cells(stats)
-    if status is None:
-        return [name, *cells]
-    return [name, status, *cells, (stats or {}).get("empty_returned")]
-
+    return [name, *cells] if status is None else [name, status, *cells, (stats or {}).get("empty_returned")]
 
 def report_lines(summary: dict) -> list[str]:
     if summary.get("schema") == es.EXTERNAL_SUMMARY_SCHEMA:
         return es.report_lines(summary)
-    sources = summary["sources"]
-    release = summary["release"]
-    run = summary["run"]
+    sources, rel, run = summary["sources"], summary["release"], summary["run"]
+    ident = run.get("identity", {})
+    ret_groups = summary["retrieval"].get("groups", {})
     lines = [
-        f"# SDK 评测汇总 `{summary['run_id']}`",
-        "",
+        f"# SDK 评测汇总 `{summary['run_id']}`", "",
         f"- 范围：{'正式全量' if summary['formal_scope'] else '定向验证（仅诊断）'}。",
-        f"- 有效发布：{'是' if release['effective'] else '否'}。",
+        f"- 有效发布：{'是' if rel['effective'] else '否'}。",
         f"- 数据版本：`{run.get('dataset', {}).get('version', '未采集')}`。",
         f"- 检索来源：`{sources['retrieval']['run_id'] or '未采集'}`，状态 `{sources['retrieval']['recomputed_status']}`。",
         f"- 场景来源：`{sources['scenario']['run_id'] or '未采集'}`，状态 `{sources['scenario']['recomputed_status']}`。",
         f"- 起止时间：`{sources['scenario']['started_at'] or '未采集'}` 至 `{sources['scenario']['finished_at'] or '未采集'}`。",
-        "",
-        "## 检索指标",
-        "",
+        "", "## 检索指标", "",
+        *_table(
+            ["组", "状态", "有答案", "无答案", "Recall@20", "Hit@5", "MRR@5", "nDCG@5", "Precision@5", "误返回率", "空返回数"],
+            [[g, *["未执行"] * 10] if (r := ret_groups.get(g)) is None else _metric_row(g, (r.get("metrics") or {}).get("overall"), r.get("status"))
+             for g in (*GROUP_ORDER, *OPTIONAL_GROUPS)],
+        ),
+        f"- 三组完整：{'是' if summary['retrieval'].get('all_groups_complete') else '否'}；检索来源状态：`{summary['retrieval'].get('overall_status')}`。", "",
     ]
-    retrieval_groups = summary["retrieval"].get("groups", {})
-    group_rows = []
-    for group in (*GROUP_ORDER, *OPTIONAL_GROUPS):
-        result = retrieval_groups.get(group)
-        if result is None:
-            group_rows.append(
-                [group, "未执行", "未执行", "未执行", "未执行", "未执行", "未执行", "未执行", "未执行", "未执行", "未执行"]
-            )
-        else:
-            group_rows.append(
-                _metric_row(
-                    group,
-                    (result.get("metrics") or {}).get("overall"),
-                    result.get("status"),
-                )
-            )
-    lines.extend(
-        _table(
-            [
-                "组",
-                "状态",
-                "有答案",
-                "无答案",
-                "Recall@20",
-                "Hit@5",
-                "MRR@5",
-                "nDCG@5",
-                "Precision@5",
-                "误返回率",
-                "空返回数",
-            ],
-            group_rows,
-        )
-    )
-    lines.append(
-        f"- 三组完整：{'是' if summary['retrieval'].get('all_groups_complete') else '否'}；"
-        f"检索来源状态：`{summary['retrieval'].get('overall_status')}`。"
-    )
-    lines.append("")
-    for group in GROUP_ORDER:
-        result = retrieval_groups.get(group)
-        if result is None:
-            lines.append(f"- `{group}`：未执行或被阻断。")
+    for g in GROUP_ORDER:
+        res = ret_groups.get(g)
+        if res is None:
+            lines.append(f"- `{g}`：未执行或被阻断。")
             continue
-        if result.get("error"):
-            lines.append(f"- `{group}`：{result['error']}。")
-        metrics = result.get("metrics") or {}
-        if metrics.get("by_purpose"):
-            lines.extend(["", f"### {group} 按用途", ""])
-            lines.extend(
-                _table(
-                    ["用途", "有答案", "无答案", "Recall@20", "Hit@5", "MRR@5", "nDCG@5", "Precision@5", "误返回率"],
-                    [
-                        _metric_row(name, stats)
-                        for name, stats in metrics["by_purpose"].items()
-                    ],
-                )
-            )
-        if metrics.get("by_tag"):
-            lines.extend(["", f"### {group} 按标签", ""])
-            lines.extend(
-                _table(
-                    ["标签", "有答案", "无答案", "Recall@20", "Hit@5", "MRR@5", "nDCG@5", "Precision@5", "误返回率"],
-                    [
-                        _metric_row(name, stats)
-                        for name, stats in metrics["by_tag"].items()
-                    ],
-                )
-            )
-    lines.extend(["", "## 生成指标", ""])
-    generation = summary["generation"]["metrics"]
-    lines.extend(
-        _table(
-            [
-                "指标",
-                "预期检查点",
-                "succeeded",
-                "failed",
-                "N/A",
-                "applicable",
-                "未执行",
-                "可用场景",
-                "完整场景",
-                "含部分成功均值",
-                "仅完整成功均值",
-            ],
-            [
-                [
-                    metric,
-                    row["expected_checkpoints"],
-                    row["succeeded_checkpoints"],
-                    row["failed_checkpoints"],
-                    row["not_applicable_checkpoints"],
-                    row["applicable_checkpoints"],
-                    row["missing_checkpoints"],
-                    row["available_scenarios"],
-                    row["complete_scenarios"],
-                    row["mean_including_partial"],
-                    row["mean_complete_only"],
-                ]
-                for metric, row in generation.items()
-            ],
-        )
-    )
-    lines.extend(["", "## 覆盖与断言", ""])
-    coverage = summary["coverage"]
-    assertions = summary["assertions"]
-    lines.extend(
-        _table(
-            ["项目", "预期", "已完成", "缺失"],
-            [
-                ["场景", coverage["expected_scenarios"], coverage["observed_scenarios"], len(coverage["missing_scenarios"])],
-                ["事件", coverage["expected_events"], coverage["observed_events"], len(coverage["missing_events"])],
-                ["检查点", coverage["expected_checkpoints"], coverage["observed_checkpoints"], len(coverage["missing_checkpoints"])],
-                ["生成指标", coverage["expected_metrics"], coverage["observed_metrics"], coverage["unexecuted_metrics"]],
-                ["确定性断言", assertions["expected"], assertions["observed"], len(assertions["missing"])],
-            ],
-        )
-    )
-    lines.append(
-        f"- 指标状态：succeeded {coverage['succeeded_metrics']}；failed {coverage['failed_metrics']}；"
-        f"not_applicable {coverage['not_applicable_metrics']}；applicable {coverage['applicable_metrics']}。"
-    )
-    lines.append(
-        f"- 断言失败 {assertions['failed']}；未执行 {len(assertions['missing'])}。"
-    )
-    for label, values in (
-        ("blocked 场景", coverage["blocked_scenarios"]),
-        ("failed 场景", coverage["failed_scenarios"]),
-        ("状态不明场景", coverage["unmarked_scenarios"]),
-        ("未执行指标", coverage["missing_metrics"]),
-    ):
-        if values:
-            lines.append(f"- {label}：{', '.join(values) if isinstance(values, list) else values}。")
+        if res.get("error"):
+            lines.append(f"- `{g}`：{res['error']}。")
+        metrics = res.get("metrics") or {}
+        for key, label in (("by_purpose", "用途"), ("by_tag", "标签")):
+            if metrics.get(key):
+                lines.extend(["", f"### {g} 按{label}", "",
+                              *_table([label, "有答案", "无答案", "Recall@20", "Hit@5", "MRR@5", "nDCG@5", "Precision@5", "误返回率"],
+                                      [_metric_row(n, st) for n, st in metrics[key].items()])])
+    cov, asrt = summary["coverage"], summary["assertions"]
+    lines.extend([
+        "", "## 生成指标", "",
+        *_table(
+            ["指标", "预期检查点", "succeeded", "failed", "N/A", "applicable", "未执行", "可用场景", "完整场景", "含部分成功均值", "仅完整成功均值"],
+            [[m, r["expected_checkpoints"], r["succeeded_checkpoints"], r["failed_checkpoints"], r["not_applicable_checkpoints"],
+              r["applicable_checkpoints"], r["missing_checkpoints"], r["available_scenarios"], r["complete_scenarios"],
+              r["mean_including_partial"], r["mean_complete_only"]] for m, r in summary["generation"]["metrics"].items()],
+        ), "", "## 覆盖与断言", "",
+        *_table(["项目", "预期", "已完成", "缺失"], [
+            ["场景", cov["expected_scenarios"], cov["observed_scenarios"], len(cov["missing_scenarios"])],
+            ["事件", cov["expected_events"], cov["observed_events"], len(cov["missing_events"])],
+            ["检查点", cov["expected_checkpoints"], cov["observed_checkpoints"], len(cov["missing_checkpoints"])],
+            ["生成指标", cov["expected_metrics"], cov["observed_metrics"], cov["unexecuted_metrics"]],
+            ["确定性断言", asrt["expected"], asrt["observed"], len(asrt["missing"])],
+        ]),
+        f"- 指标状态：succeeded {cov['succeeded_metrics']}；failed {cov['failed_metrics']}；not_applicable {cov['not_applicable_metrics']}；applicable {cov['applicable_metrics']}。",
+        f"- 断言失败 {asrt['failed']}；未执行 {len(asrt['missing'])}。",
+    ])
+    for label, key in (("blocked 场景", "blocked_scenarios"), ("failed 场景", "failed_scenarios"), ("状态不明场景", "unmarked_scenarios"), ("未执行指标", "missing_metrics")):
+        if vals := cov[key]:
+            lines.append(f"- {label}：{', '.join(vals) if isinstance(vals, list) else vals}。")
     gaps = run.get("context_gaps", [])
     lines.append(f"- 上下文缺口：{len(gaps)}。")
-    if gaps:
-        lines.extend(f"  - {gap}" for gap in gaps[:20])
+    lines.extend(f"  - {g}" for g in gaps[:20])
     lines.extend(["", "## 场景与检查点", ""])
-    for scenario_id, row in summary["scenarios"].items():
-        lines.append(
-            f"- `{scenario_id}`：状态 {row['state']}；事件 {row['observed_events']}/{row['expected_events']}；"
-            f"检查点 {row['observed_checkpoints']}/{row['expected_checkpoints']}；"
-            f"断言失败 {row['assertions']['failed']}。"
-        )
-        metrics = row.get("metrics", {})
-        if metrics:
-            lines.extend(
-                _table(
-                    ["指标", "检查点", "状态", "分数", "原因/错误"],
-                    [
-                        [metric, cell["checkpoint_id"], cell["status"], cell["score"], cell["reason"] or cell["error"] or "无"]
-                        for metric, cells in metrics.items()
-                        for cell in cells
-                    ],
-                )
-            )
-        assertions = row.get("assertion_checkpoints")
-        if assertions:
-            lines.extend(
-                _table(
-                    ["断言检查点", "事件", "通过", "失败", "绑定错误", "装配错误"],
-                    [
-                        [
-                            item["checkpoint_id"],
-                            item["event_id"],
-                            item["passed"],
-                            item["failed"],
-                            item["binding_error"] or "无",
-                            item["runner_error"] or "无",
-                        ]
-                        for item in assertions
-                    ],
-                )
-            )
+    for sid, row in summary["scenarios"].items():
+        lines.append(f"- `{sid}`：状态 {row['state']}；事件 {row['observed_events']}/{row['expected_events']}；检查点 {row['observed_checkpoints']}/{row['expected_checkpoints']}；断言失败 {row['assertions']['failed']}。")
+        if metrics := row.get("metrics"):
+            lines.extend(_table(["指标", "检查点", "状态", "分数", "原因/错误"],
+                                [[m, c["checkpoint_id"], c["status"], c["score"], c["reason"] or c["error"] or "无"]
+                                 for m, cells in metrics.items() for c in cells]))
+        if acps := row.get("assertion_checkpoints"):
+            lines.extend(_table(["断言检查点", "事件", "通过", "失败", "绑定错误", "装配错误"],
+                                [[i["checkpoint_id"], i["event_id"], i["passed"], i["failed"], i["binding_error"] or "无", i["runner_error"] or "无"] for i in acps]))
     lines.extend(["", "## 证据采集", ""])
     sdk = summary["sdk"]
-    for group, evidence in sdk["retrieval"].get("groups", {}).items():
-        latency = evidence.get("latency") or {}
-        requests = evidence.get("requests") or {}
-        concurrency = evidence.get("concurrency") or {}
-        lines.append(
-            f"- 检索 `{group}`：样本延迟 min/mean/max "
-            f"{_value(latency.get('min_seconds'))}/{_value(latency.get('mean_seconds'))}/"
-            f"{_value(latency.get('max_seconds'))} 秒；target 调用 {_value(requests.get('target_calls'))}；"
-            f"Milvus RPC {_value(requests.get('milvus_rpc_calls'))}；并发上限 "
-            f"{_value(concurrency.get('max_in_flight'))}；重叠对 {_value(concurrency.get('overlap_pairs'))}。"
-        )
-        lines.append(
-            f"- 检索 `{group}` 远端 feedback 容差 {_value(evidence.get('remote_feedback_tolerance'))}；"
-            f"最大差异 {_value(evidence.get('max_feedback_difference'))}。"
-        )
-    scenario_sdk = sdk["scenario"]
-    latency = scenario_sdk.get("latency") or {}
-    requests = scenario_sdk.get("requests") or {}
-    usage = scenario_sdk.get("usage") or {}
-    concurrency = scenario_sdk.get("concurrency") or {}
-    lines.append(
-        f"- 场景：样本延迟 min/mean/max {_value(latency.get('min_seconds'))}/"
-        f"{_value(latency.get('mean_seconds'))}/{_value(latency.get('max_seconds'))} 秒；"
-        f"target 调用 {_value(requests.get('target_calls'))}；模型调用 {_value(requests.get('model_calls'))}；"
-        f"工具调用 {_value(requests.get('tool_calls'))}；裁判调用 {_value(requests.get('judge_calls'))}；"
-        f"裁判链步骤 {_value(requests.get('judge_chain_steps'))}。"
-    )
-    lines.append(
-        f"- 场景用量：输入 tokens {_value(usage.get('input_tokens'))}；输出 tokens "
-        f"{_value(usage.get('output_tokens'))}。并发上限 {_value(concurrency.get('max_in_flight'))}；"
-        f"重叠对 {_value(concurrency.get('overlap_pairs'))}。"
-    )
-    lines.append(
-        f"- SDK 配置：检索 max_concurrency {_value(sources['retrieval'].get('max_concurrency'))}，"
-        f"num_repetitions {_value(sources['retrieval'].get('num_repetitions'))}；"
-        f"场景 max_concurrency {_value(sources['scenario'].get('max_concurrency'))}，"
-        f"num_repetitions {_value(sources['scenario'].get('num_repetitions'))}。"
-    )
+    for g, ev in sdk["retrieval"].get("groups", {}).items():
+        lat, req, conc = ev.get("latency") or {}, ev.get("requests") or {}, ev.get("concurrency") or {}
+        lines.extend([
+            f"- 检索 `{g}`：样本延迟 min/mean/max {_value(lat.get('min_seconds'))}/{_value(lat.get('mean_seconds'))}/{_value(lat.get('max_seconds'))} 秒；"
+            f"target 调用 {_value(req.get('target_calls'))}；Milvus RPC {_value(req.get('milvus_rpc_calls'))}；"
+            f"并发上限 {_value(conc.get('max_in_flight'))}；重叠对 {_value(conc.get('overlap_pairs'))}。",
+            f"- 检索 `{g}` 远端 feedback 容差 {_value(ev.get('remote_feedback_tolerance'))}；最大差异 {_value(ev.get('max_feedback_difference'))}。",
+        ])
+    sc_sdk = sdk["scenario"]
+    lat, req, usage, conc = (sc_sdk.get(k) or {} for k in ("latency", "requests", "usage", "concurrency"))
+    lines.extend([
+        f"- 场景：样本延迟 min/mean/max {_value(lat.get('min_seconds'))}/{_value(lat.get('mean_seconds'))}/{_value(lat.get('max_seconds'))} 秒；"
+        f"target 调用 {_value(req.get('target_calls'))}；模型调用 {_value(req.get('model_calls'))}；工具调用 {_value(req.get('tool_calls'))}；"
+        f"裁判调用 {_value(req.get('judge_calls'))}；裁判链步骤 {_value(req.get('judge_chain_steps'))}。",
+        f"- 场景用量：输入 tokens {_value(usage.get('input_tokens'))}；输出 tokens {_value(usage.get('output_tokens'))}。"
+        f"并发上限 {_value(conc.get('max_in_flight'))}；重叠对 {_value(conc.get('overlap_pairs'))}。",
+        f"- SDK 配置：检索 max_concurrency {_value(sources['retrieval'].get('max_concurrency'))}，num_repetitions {_value(sources['retrieval'].get('num_repetitions'))}；"
+        f"场景 max_concurrency {_value(sources['scenario'].get('max_concurrency'))}，num_repetitions {_value(sources['scenario'].get('num_repetitions'))}。",
+    ])
     for kind in ("retrieval", "scenario"):
-        experiment = None
-        if kind == "retrieval":
-            experiment = next(
-                (
-                    result.get("experiment")
-                    for result in retrieval_groups.values()
-                    if result.get("experiment", {}).get("experiment_id")
-                ),
-                None,
-            )
-        else:
-            experiment = sources[kind].get("experiment") or summary["sdk"]["scenario"].get("experiment")
-        if experiment:
-            platform = sources[kind].get("platform")
-            label = PLATFORM_LABELS.get(
-                platform, PLATFORM_LABELS[es.LANGSMITH_PLATFORM]
-            )
-            lines.append(
-                f"- {label} {kind}：ID `{experiment.get('experiment_id') or experiment.get('id') or '未采集'}`；"
-                f"链接 `{experiment.get('experiment_url') or experiment.get('url') or '未采集'}`。"
-            )
-    lines.append(f"- 远端核验：{sdk['retrieval']['remote_verification']}；{sdk['scenario']['remote_verification']}。")
-    lines.extend(["", "## 身份与来源", ""])
-    dataset_identity = sources["scenario"]["dataset_identity"] or {}
-    lines.append(f"- 检索来源目录：`{sources['retrieval']['root'] or '未采集'}`。")
-    lines.append(f"- 场景来源目录：`{sources['scenario']['root'] or '未采集'}`。")
-    lines.append(
-        f"- 批准数据：version `{dataset_identity.get('version', '未采集')}`；"
-        f"manifest `{dataset_identity.get('manifest_sha256', '未采集')}`；"
-        f"content `{dataset_identity.get('content_sha256', '未采集')}`；"
-        f"corpus `{dataset_identity.get('corpus_sha256', '未采集')}`。"
-    )
-    lines.append(f"- 检索参数：`{_value(sources['retrieval'].get('parameters'))}`。")
-    lines.append(f"- 场景代码提交：`{run.get('identity', {}).get('code', {}).get('commit', '未采集')}`；"
-                 f"dirty `{_value(run.get('identity', {}).get('code', {}).get('dirty'))}`。")
-    lines.append(f"- 场景物理索引：`{run.get('identity', {}).get('index', {}).get('collection', '未采集')}`；"
-                 f"清单 `{run.get('identity', {}).get('index', {}).get('manifest_sha256', '未采集')}`。")
-    lines.append(f"- 生成模型：`{run.get('identity', {}).get('generation', {}).get('model', '未采集')}`。")
-    lines.append(f"- 生成提示：`{run.get('identity', {}).get('generation', {}).get('prompt_version', '未采集')}`。")
-    lines.append(f"- 裁判模型：`{run.get('identity', {}).get('judge', {}).get('model', '未采集')}`。")
-    judge_evidence = run.get("identity", {}).get("judge_evidence") or {}
-    lines.append(
-        f"- 裁判证据身份：model `{judge_evidence.get('model', '未采集')}`；"
-        f"prompt `{judge_evidence.get('prompt_version', '未采集')}`；"
-        f"metric `{judge_evidence.get('metric_version', '未采集')}`。"
-    )
-    for metric, identities in sorted(
-        (run.get("identity", {}).get("metric_identities") or {}).items()
-    ):
-        if len(identities) == 1:
-            lines.append(f"- 指标身份 `{metric}`：{identities[0]}。")
-        else:
-            lines.append(f"- 指标身份 `{metric}`：身份冲突 {len(identities)} 项。")
-    lines.extend(["", "## 门禁", ""])
-    if release["blocking_issues"]:
-        lines.extend(f"- {issue}" for issue in release["blocking_issues"])
-    else:
-        lines.append("- 无阻塞项。")
-    if summary["warnings"]:
-        lines.extend(["", "## 警告", ""])
-        lines.extend(f"- {warning}" for warning in summary["warnings"])
-    return lines
-
+        exp = (next((r.get("experiment") for r in ret_groups.values() if r.get("experiment", {}).get("experiment_id")), None)
+               if kind == "retrieval" else (sources[kind].get("experiment") or sc_sdk.get("experiment")))
+        if exp:
+            label = PLATFORM_LABELS.get(sources[kind].get("platform"), PLATFORM_LABELS[es.LANGSMITH_PLATFORM])
+            lines.append(f"- {label} {kind}：ID `{exp.get('experiment_id') or exp.get('id') or '未采集'}`；链接 `{exp.get('experiment_url') or exp.get('url') or '未采集'}`。")
+    ds_id = sources["scenario"]["dataset_identity"] or {}
+    je = ident.get("judge_evidence") or {}
+    lines.extend([
+        f"- 远端核验：{sdk['retrieval']['remote_verification']}；{sc_sdk['remote_verification']}。", "", "## 身份与来源", "",
+        f"- 检索来源目录：`{sources['retrieval']['root'] or '未采集'}`。",
+        f"- 场景来源目录：`{sources['scenario']['root'] or '未采集'}`。",
+        f"- 批准数据：version `{ds_id.get('version', '未采集')}`；manifest `{ds_id.get('manifest_sha256', '未采集')}`；content `{ds_id.get('content_sha256', '未采集')}`；corpus `{ds_id.get('corpus_sha256', '未采集')}`。",
+        f"- 检索参数：`{_value(sources['retrieval'].get('parameters'))}`。",
+        f"- 场景代码提交：`{ident.get('code', {}).get('commit', '未采集')}`；dirty `{_value(ident.get('code', {}).get('dirty'))}`。",
+        f"- 场景物理索引：`{ident.get('index', {}).get('collection', '未采集')}`；清单 `{ident.get('index', {}).get('manifest_sha256', '未采集')}`。",
+        f"- 生成模型：`{ident.get('generation', {}).get('model', '未采集')}`。",
+        f"- 生成提示：`{ident.get('generation', {}).get('prompt_version', '未采集')}`。",
+        f"- 裁判模型：`{ident.get('judge', {}).get('model', '未采集')}`。",
+        f"- 裁判证据身份：model `{je.get('model', '未采集')}`；prompt `{je.get('prompt_version', '未采集')}`；metric `{je.get('metric_version', '未采集')}`。",
+    ])
+    for m, ids in sorted((ident.get("metric_identities") or {}).items()):
+        lines.append(f"- 指标身份 `{m}`：{ids[0]}。" if len(ids) == 1 else f"- 指标身份 `{m}`：身份冲突 {len(ids)} 项。")
+    return append_release_sections(lines, rel, summary["warnings"], heading="## 门禁")
 
 def write_summary_files(output: Path, summary: dict) -> dict[str, str]:
-    output.mkdir(parents=True, exist_ok=True)
-    summary_path = output / sm.SUMMARY_NAME
-    report_path = output / sm.REPORT_NAME
-    summary_text = json.dumps(
-        summary, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False
-    ) + "\n"
-    report_text = "\n".join(report_lines(summary)) + "\n"
-    _atomic_write(summary_path, summary_text)
-    _atomic_write(report_path, report_text)
-    return {"summary": str(summary_path), "report": str(report_path)}
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    temporary = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
-
+    return write_summary_bundle(output, summary, report_lines(summary), summary_name=sm.SUMMARY_NAME, report_name=sm.REPORT_NAME, atomic=True)
 
 def write_v3(path: Path, summary: dict) -> Path:
     current = path.read_text(encoding="utf-8") if path.is_file() else ""
     block = "\n".join([START_MARKER, *report_lines(summary), END_MARKER])
-    starts = current.count(START_MARKER)
-    ends = current.count(END_MARKER)
+    starts, ends = current.count(START_MARKER), current.count(END_MARKER)
     if starts or ends:
         if starts != 1 or ends != 1:
             raise SDKSummaryError("v3 汇总标记不唯一，拒绝覆盖")
-        start = current.index(START_MARKER)
-        end = current.index(END_MARKER)
+        start, end = current.index(START_MARKER), current.index(END_MARKER)
         if end <= start:
             raise SDKSummaryError("v3 汇总标记顺序非法，拒绝覆盖")
         candidate = current[:start] + block + current[end + len(END_MARKER):]
     else:
-        candidate = (
-            current.rstrip() + "\n\n" + block + "\n"
-            if current.strip()
-            else block + "\n"
-        )
+        candidate = f"{current.rstrip()}\n\n{block}\n" if current.strip() else f"{block}\n"
     if candidate.count(START_MARKER) != 1 or candidate.count(END_MARKER) != 1:
         raise SDKSummaryError("v3 候选内容标记校验失败")
     path.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write(path, candidate)
     return path
 
-
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="SDK 评测汇总、诊断报告与正式门禁")
-    commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("report", "check", "write-v3"):
-        command = commands.add_parser(name)
-        command.add_argument("--retrieval", type=Path, required=True, help="检索 SDK run.json 或运行目录")
-        command.add_argument("--scenarios", type=Path, required=True, help="场景 SDK sdk-run.json 或运行目录")
-        command.add_argument("--dataset", type=Path, required=True, help="批准数据版本目录")
-        command.add_argument(
-            "--scope",
-            choices=("auto", "formal", "validation"),
-            default="auto",
-            help="发布范围；定向范围始终不能作为有效发布",
-        )
-        if name in {"report", "write-v3"}:
-            command.add_argument("--output", type=Path, required=True, help="汇总输出目录")
-        else:
-            command.add_argument("--output", type=Path, default=None)
+    def _configure(cmd: argparse.ArgumentParser, name: str) -> None:
+        cmd.add_argument("--retrieval", type=Path, required=True, help="检索 SDK run.json 或运行目录")
+        cmd.add_argument("--scenarios", type=Path, required=True, help="场景 SDK sdk-run.json 或运行目录")
+        cmd.add_argument("--dataset", type=Path, required=True, help="批准数据版本目录")
+        cmd.add_argument("--scope", choices=("auto", "formal", "validation"), default="auto", help="发布范围；定向范围始终不能作为有效发布")
+        cmd.add_argument("--output", type=Path, required=name in {"report", "write-v3"}, default=None, help="汇总输出目录" if name in {"report", "write-v3"} else None)
         if name == "write-v3":
-            command.add_argument("--v3", type=Path, required=True, help="v3 文档路径")
-    return parser.parse_args(argv)
+            cmd.add_argument("--v3", type=Path, required=True, help="v3 文档路径")
 
+    return parse_summary_args(argv, "SDK 评测汇总、诊断报告与正式门禁", ("report", "check", "write-v3"), _configure)
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
-    summary = build_summary(
-        args.retrieval, args.scenarios, args.dataset, scope=args.scope
-    )
+    summary = build_summary(args.retrieval, args.scenarios, args.dataset, scope=args.scope)
     if args.command == "report":
-        paths = write_summary_files(args.output, summary)
-        print(
-            json.dumps(
-                {
-                    "run_id": summary["run_id"],
-                    "scope": summary["scope"],
-                    "effective_release": summary["release"]["effective"],
-                    "blocking_issues": summary["release"]["blocking_issues"],
-                    **paths,
-                },
-                ensure_ascii=False,
-            )
-        )
+        print(release_payload(summary, **write_summary_files(args.output, summary)))
         return 0
     if args.command == "write-v3":
         paths = write_summary_files(args.output, summary)
-        v3_path = write_v3(args.v3, summary)
-        print(
-            json.dumps(
-                {
-                    "run_id": summary["run_id"],
-                    "scope": summary["scope"],
-                    "effective_release": summary["release"]["effective"],
-                    "blocking_issues": summary["release"]["blocking_issues"],
-                    "v3": str(v3_path),
-                    **paths,
-                },
-                ensure_ascii=False,
-            )
-        )
+        print(release_payload(summary, v3=str(write_v3(args.v3, summary)), **paths))
         return 0
-    print(
-        json.dumps(
-            {
-                "run_id": summary["run_id"],
-                "scope": summary["scope"],
-                "effective_release": summary["release"]["effective"],
-                "blocking_issues": summary["release"]["blocking_issues"],
-            },
-            ensure_ascii=False,
-        )
-    )
+    print(release_payload(summary))
     return 0 if summary["release"]["effective"] else 1
-
 
 if __name__ == "__main__":
     try:

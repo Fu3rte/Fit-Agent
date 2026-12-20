@@ -61,6 +61,7 @@ if (frontendPort !== requestedPort) {
 }
 console.log(`前端 http://localhost:${frontendPort} ，后端 http://127.0.0.1:8000`);
 
+// timeout-exempt: daemon
 const child = spawn(
   process.execPath,
   [

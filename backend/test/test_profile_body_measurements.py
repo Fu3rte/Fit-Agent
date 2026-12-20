@@ -4,9 +4,12 @@ from pydantic import ValidationError
 from app.agent.prompts import SYSTEM_PROMPT
 from app.application.business.plans import PlanService
 from app.application.business.profile import validate_content
-from app.domain.business.errors import InvalidBusinessPayload, ProfileRequired, ProfileVersionConflict
+from app.domain.business.errors import (
+    InvalidBusinessPayload,
+    ProfileRequired,
+    ProfileVersionConflict,
+)
 from app.domain.business.models import PlanSnapshot, ProfileContent, ProfileRecord
-
 
 PROFILE = {
     "goal": None, "experience": None, "environment": None, "availability": None,

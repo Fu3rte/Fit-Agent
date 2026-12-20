@@ -8,10 +8,27 @@ import pytest
 from evaluation.contracts import ContextItem, ToolNode
 from evaluation.deterministic_assertions import ToolResultEvidence
 from evaluation.scenario_evidence import ContextGap
-from evaluation.scenarios import EventCapture, ExecutionIdentityError, ToolCallCapture, _seal_execution, load_execution
-from evaluation.tool_failure_report import (calls_from_events, collect, context_gap_diagnostics, count_calls, credential_guard_for, error_code,
-                                            error_code_counts, event_succeeded, export, require_detail_identity, sealed_counts_complete, verify_copies)
-
+from evaluation.scenarios import (
+    EventCapture,
+    ExecutionIdentityError,
+    ToolCallCapture,
+    _seal_execution,
+    load_execution,
+)
+from evaluation.tool_failure_report import (
+    calls_from_events,
+    collect,
+    context_gap_diagnostics,
+    count_calls,
+    credential_guard_for,
+    error_code,
+    error_code_counts,
+    event_succeeded,
+    export,
+    require_detail_identity,
+    sealed_counts_complete,
+    verify_copies,
+)
 
 RUN = Path(__file__).resolve().parents[1] / "temp/scenario-langfuse/runs/20261025T064301Z-9f370396"
 FIXTURE = Path(__file__).parent / "fixtures/tool_failure_run.json"

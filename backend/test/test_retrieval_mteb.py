@@ -773,7 +773,7 @@ def test_rrf_parameters_survive_report_and_upload(document_and_query, tmp_path):
 def test_rrf_cli_exposes_smoothing_parameter():
     result = subprocess.run(
         [sys.executable, "-m", "evaluation.retrieval", "run", "--help"],
-        cwd=support.BACKEND, capture_output=True, text=True,
+        cwd=support.BACKEND, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0
     assert "--rrf-k" in result.stdout
@@ -786,6 +786,7 @@ def test_cli_requires_explicit_data_source():
         cwd=support.BACKEND,
         capture_output=True,
         text=True,
+        timeout=30,
     )
     assert result.returncode != 0
     assert "--dataset" in result.stderr and "--legacy-split" in result.stderr

@@ -3,31 +3,29 @@ import asyncio
 import hashlib
 import json
 import os
-import subprocess
 import signal
+import subprocess
 import sys
 import time
 from functools import partial
 from pathlib import Path
-from uuid import uuid4
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 from dotenv import load_dotenv
 
-BACKEND = Path(__file__).resolve().parents[1]
-ROOT = BACKEND / "temp" / "recovery-langfuse"
-
 import test.regression_support as regression_support
-
-regression_support.TEMP_ROOT = ROOT / "fixture"
-
 from app.agent import telemetry
 from app.application.business.profile import business_date
 from app.domain.business.models import SaveConfirmationRequest
 from app.infrastructure.persistence.sqlite import database as database_module
 from app.interfaces import http
-from test.check_structured_confirmation import Fixture, PLAN, PROFILE, WORKOUT, now_ms
+from test.check_structured_confirmation import PLAN, PROFILE, WORKOUT, Fixture, now_ms
+
+BACKEND = Path(__file__).resolve().parents[1]
+ROOT = BACKEND / "temp" / "recovery-langfuse"
+regression_support.TEMP_ROOT = ROOT / "fixture"
 
 if not __debug__:
     raise RuntimeError("恢复测试禁止 Python 优化模式")
@@ -163,7 +161,12 @@ async def running_worker(root: Path) -> None:
 
 
 async def running_recover(root: Path) -> dict:
-    from app.domain.session.models import SendCommand, SendRequest, SteeringCommand, SteeringRequest
+    from app.domain.session.models import (
+        SendCommand,
+        SendRequest,
+        SteeringCommand,
+        SteeringRequest,
+    )
     from test.check_session_store import system_message
 
     configure(root)

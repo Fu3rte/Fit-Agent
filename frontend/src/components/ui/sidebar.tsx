@@ -5,268 +5,103 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_WIDTH = "14rem";
-const SIDEBAR_KEYBOARD_SHORTCUT = "b";
-
-type SidebarContextProps = {
-  state: "expanded" | "collapsed";
-  open: boolean;
-  setOpen: (open: boolean) => void;
-  toggleSidebar: () => void;
-};
-
+type SidebarContextProps = { state: "expanded" | "collapsed"; open: boolean; setOpen: (open: boolean) => void; toggleSidebar: () => void };
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
 
 function useSidebar(): SidebarContextProps {
-  const context = React.useContext(SidebarContext);
-  if (!context)
-    throw new Error("useSidebar must be used within a SidebarProvider.");
-  return context;
+  const ctx = React.useContext(SidebarContext);
+  if (!ctx) throw new Error("useSidebar must be used within a SidebarProvider.");
+  return ctx;
 }
 
-function SidebarProvider({
-  defaultOpen = true,
-  open: openProp,
-  onOpenChange,
-  className,
-  style,
-  children,
-  ...props
-}: React.ComponentProps<"div"> & {
-  defaultOpen?: boolean;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+function SidebarProvider({ defaultOpen = true, open: openProp, onOpenChange, className, style, children, ...props }: React.ComponentProps<"div"> & {
+  defaultOpen?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void;
 }) {
   const [openState, setOpenState] = React.useState(defaultOpen);
   const open = openProp ?? openState;
-
-  const setOpen = React.useCallback(
-    (value: boolean | ((v: boolean) => boolean)) => {
-      const next = typeof value === "function" ? value(open) : value;
-      if (onOpenChange) onOpenChange(next);
-      else setOpenState(next);
-    },
-    [onOpenChange, open],
-  );
-
+  const setOpen = React.useCallback((value: boolean | ((v: boolean) => boolean)) => {
+    const next = typeof value === "function" ? value(open) : value;
+    if (onOpenChange) onOpenChange(next); else setOpenState(next);
+  }, [onOpenChange, open]);
   const toggleSidebar = React.useCallback(() => setOpen((v) => !v), [setOpen]);
 
-  /* 官方快捷键：cmd/ctrl + B */
+  // 快捷键：cmd/ctrl + B
   React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
-        (event.metaKey || event.ctrlKey)
-      ) {
-        event.preventDefault();
-        toggleSidebar();
-      }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "b" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); toggleSidebar(); }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleSidebar]);
 
-  const value = React.useMemo<SidebarContextProps>(
-    () => ({
-      state: open ? "expanded" : "collapsed",
-      open,
-      setOpen,
-      toggleSidebar,
-    }),
-    [open, setOpen, toggleSidebar],
-  );
-
+  const value = React.useMemo<SidebarContextProps>(() => ({ state: open ? "expanded" : "collapsed", open, setOpen, toggleSidebar }), [open, setOpen, toggleSidebar]);
   return (
     <SidebarContext.Provider value={value}>
-      <div
-        style={
-          { "--sidebar-width": SIDEBAR_WIDTH, ...style } as React.CSSProperties
-        }
-        className={cn("group/sidebar-wrapper flex w-full", className)}
-        {...props}
-      >
+      <div style={{ "--sidebar-width": SIDEBAR_WIDTH, ...style } as React.CSSProperties} className={cn("group/sidebar-wrapper flex w-full", className)} {...props}>
         {children}
       </div>
     </SidebarContext.Provider>
   );
 }
 
-function Sidebar({
-  className,
-  children,
-  ...props
-}: React.ComponentProps<"div">) {
+function Sidebar({ className, children, ...props }: React.ComponentProps<"div">) {
   const { state } = useSidebar();
-
   return (
-    <div
-      className="group peer text-sidebar-foreground"
-      data-state={state}
-      data-collapsible={state === "collapsed" ? "offcanvas" : ""}
-    >
-      {/* 占位：收起时宽度归零，主区自然占满 */}
+    <div className="group peer text-sidebar-foreground" data-state={state} data-collapsible={state === "collapsed" ? "offcanvas" : ""}>
       <div className="relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear group-data-[collapsible=offcanvas]:w-0" />
-      <div
-        className={cn(
-          "fixed inset-y-0 left-0 z-10 flex h-svh w-(--sidebar-width) border-r border-sidebar-border transition-[left] duration-200 ease-linear group-data-[collapsible=offcanvas]:-left-(--sidebar-width)",
-          className,
-        )}
-        {...props}
-      >
-        <div
-          data-sidebar="sidebar"
-          className="flex h-full w-full flex-col bg-sidebar"
-        >
-          {children}
-        </div>
+      <div className={cn(
+        "fixed inset-y-0 left-0 z-10 flex h-svh w-(--sidebar-width) border-r border-sidebar-border transition-[left] duration-200 ease-linear group-data-[collapsible=offcanvas]:-left-(--sidebar-width)",
+        className,
+      )} {...props}>
+        <div data-sidebar="sidebar" className="flex h-full w-full flex-col bg-sidebar">{children}</div>
       </div>
     </div>
   );
 }
 
-function SidebarTrigger({
-  className,
-  onClick,
-  ...props
-}: React.ComponentProps<typeof Button>) {
+function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
   const { toggleSidebar } = useSidebar();
   return (
-    <Button
-      data-sidebar="trigger"
-      variant="ghost"
-      size="icon"
-      className={cn(
-        "size-8 hover:bg-foreground/10 active:bg-foreground/15",
-        className,
-      )}
-      onClick={(event) => {
-        onClick?.(event);
-        toggleSidebar();
-      }}
-      {...props}
-    >
-      <PanelLeft />
-      <span className="sr-only">切换侧边栏</span>
+    <Button data-sidebar="trigger" variant="ghost" size="icon" className={cn("size-8 hover:bg-foreground/10 active:bg-foreground/15", className)}
+      onClick={(e) => { onClick?.(e); toggleSidebar(); }} {...props}>
+      <PanelLeft /><span className="sr-only">切换侧边栏</span>
     </Button>
   );
 }
 
-function SidebarHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-sidebar="header"
-      className={cn("flex shrink-0 flex-col gap-2", className)}
-      {...props}
-    />
-  );
-}
-
-function SidebarContent({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-sidebar="content"
-      className={cn(
-        "flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-sidebar="footer"
-      className={cn("flex shrink-0 flex-col gap-2", className)}
-      {...props}
-    />
-  );
-}
-
-function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-sidebar="group"
-      className={cn("relative flex w-full min-w-0 flex-col", className)}
-      {...props}
-    />
-  );
-}
-
-function SidebarGroupContent({
-  className,
-  ...props
-}: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-sidebar="group-content"
-      className={cn("w-full text-sm", className)}
-      {...props}
-    />
-  );
-}
-
-function SidebarMenu({ className, ...props }: React.ComponentProps<"ul">) {
-  return (
-    <ul
-      data-sidebar="menu"
-      className={cn("flex w-full min-w-0 flex-col gap-1", className)}
-      {...props}
-    />
-  );
-}
-
-function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
-  return (
-    <li
-      data-sidebar="menu-item"
-      className={cn("group/menu-item relative", className)}
-      {...props}
-    />
-  );
-}
-
-/* 菜单项视觉（也用于 NavLink 等非 button 元素：给 className 即可） */
-const sidebarMenuButtonVariants = cva(
-  "peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-lg p-2 text-left text-sm outline-none ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
-  {
-    variants: {
-      size: {
-        default: "h-8 text-sm",
-      },
-    },
-    defaultVariants: { size: "default" },
-  },
+const SidebarHeader = ({ className, ...props }: React.ComponentProps<"div">) => (
+  <div data-sidebar="header" className={cn("flex shrink-0 flex-col gap-2", className)} {...props} />
+);
+const SidebarContent = ({ className, ...props }: React.ComponentProps<"div">) => (
+  <div data-sidebar="content" className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto", className)} {...props} />
+);
+const SidebarFooter = ({ className, ...props }: React.ComponentProps<"div">) => (
+  <div data-sidebar="footer" className={cn("flex shrink-0 flex-col gap-2", className)} {...props} />
+);
+const SidebarGroup = ({ className, ...props }: React.ComponentProps<"div">) => (
+  <div data-sidebar="group" className={cn("relative flex w-full min-w-0 flex-col", className)} {...props} />
+);
+const SidebarGroupContent = ({ className, ...props }: React.ComponentProps<"div">) => (
+  <div data-sidebar="group-content" className={cn("w-full text-sm", className)} {...props} />
+);
+const SidebarMenu = ({ className, ...props }: React.ComponentProps<"ul">) => (
+  <ul data-sidebar="menu" className={cn("flex w-full min-w-0 flex-col gap-1", className)} {...props} />
+);
+const SidebarMenuItem = ({ className, ...props }: React.ComponentProps<"li">) => (
+  <li data-sidebar="menu-item" className={cn("group/menu-item relative", className)} {...props} />
 );
 
-function SidebarMenuButton({
-  className,
-  size,
-  ...props
-}: React.ComponentProps<"button"> &
-  VariantProps<typeof sidebarMenuButtonVariants>) {
-  return (
-    <button
-      data-sidebar="menu-button"
-      data-size={size}
-      className={cn(sidebarMenuButtonVariants({ size }), className)}
-      {...props}
-    />
-  );
-}
+const sidebarMenuButtonVariants = cva(
+  "peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-lg p-2 text-left text-sm outline-none ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
+  { variants: { size: { default: "h-8 text-sm" } }, defaultVariants: { size: "default" } },
+);
+
+const SidebarMenuButton = ({ className, size, ...props }: React.ComponentProps<"button"> & VariantProps<typeof sidebarMenuButtonVariants>) => (
+  <button data-sidebar="menu-button" data-size={size} className={cn(sidebarMenuButtonVariants({ size }), className)} {...props} />
+);
 
 export {
-  SidebarProvider,
-  Sidebar,
-  SidebarTrigger,
-  SidebarHeader,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarMenu,
-  SidebarMenuItem,
-  SidebarMenuButton,
-  sidebarMenuButtonVariants,
-  useSidebar,
+  SidebarProvider, Sidebar, SidebarTrigger, SidebarHeader, SidebarContent, SidebarFooter,
+  SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuItem, SidebarMenuButton,
+  sidebarMenuButtonVariants, useSidebar,
 };

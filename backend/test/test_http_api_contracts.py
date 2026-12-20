@@ -34,7 +34,9 @@ def test_provider_router_entrypoint_contract():
         assert route.endpoint is expected[(route.path, next(iter(route.methods)))]
     async def check_boundary():
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://forbidden.example"
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://forbidden.example",
+            timeout=30,
         ) as client:
             for path, method in expected:
                 response = await client.request(method, path)

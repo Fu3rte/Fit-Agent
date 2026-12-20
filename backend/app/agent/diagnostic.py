@@ -9,27 +9,20 @@ from app.model_config import ModelConfig
 
 DIAGNOSTIC_TOOL_NAME = "diagnostic_echo"
 DIAGNOSTIC_TOKEN = "fit-agent-diagnostic"
-
 _TOOL = Tool(
     name=DIAGNOSTIC_TOOL_NAME,
     description="回显诊断令牌，用于确认模型的原生工具调用能力。",
     parameters={
         "type": "object",
-        "properties": {
-            "token": {"type": "string", "description": "诊断令牌"},
-        },
+        "properties": {"token": {"type": "string", "description": "诊断令牌"}},
         "required": ["token"],
         "additionalProperties": False,
     },
 )
-
 _INSTRUCTIONS = (
-    "这是模型配置诊断请求。你必须调用工具 "
-    f"{DIAGNOSTIC_TOOL_NAME}，其 token 参数必须精确等于 {DIAGNOSTIC_TOKEN}。"
-    "除该工具调用外不要输出其它内容。"
+    f"这是模型配置诊断请求。你必须调用工具 {DIAGNOSTIC_TOOL_NAME}，"
+    f"其 token 参数必须精确等于 {DIAGNOSTIC_TOKEN}。除该工具调用外不要输出其它内容。"
 )
-
-# 供应商失败的分类说明：不包含原始响应、授权头或凭据。
 _FAILURE_MESSAGES = {
     "AuthenticationError": "模型服务鉴权失败。",
     "PermissionDeniedError": "模型服务拒绝访问。",
@@ -40,45 +33,17 @@ _FAILURE_MESSAGES = {
 }
 
 
-def _safe_failure(error: BaseException) -> str:
-    message = _FAILURE_MESSAGES.get(type(error).__name__)
-    return message or f"诊断未通过（{type(error).__name__}）。"
-
-
 def _elapsed_ms(started: float) -> int:
     return max(0, int((monotonic() - started) * 1000))
 
 
-async def run_diagnostic(
-    *,
-    api: str,
-    base_url: str,
-    model: str,
-    provider: str,
-    api_key: str,
-) -> dict:
-    # 独立诊断：仅提供诊断工具声明，不进入业务工具执行链路，不读写业务数据。
-    spec = resolve_model_spec(
-        ModelConfig(
-            api=api,
-            base_url=base_url,
-            model=model,
-            provider=provider,
-            api_key=api_key,
-        )
-    )
+async def run_diagnostic(*, api: str, base_url: str, model: str, provider: str, api_key: str) -> dict:
+    spec = resolve_model_spec(ModelConfig(api=api, base_url=base_url, model=model, provider=provider, api_key=api_key))
     options: StreamOptions = {"api_key": api_key, "max_tokens": 1024}
-    context = {
-        "messages": [
-            SystemMessage(
-                role="system",
-                content=_INSTRUCTIONS,
-                tools_added=[_TOOL],
-                timestamp=0,
-            ),
-            UserMessage(role="user", content="执行诊断。", timestamp=0),
-        ]
-    }
+    context = {"messages": [
+        SystemMessage(role="system", content=_INSTRUCTIONS, tools_added=[_TOOL], timestamp=0),
+        UserMessage(role="user", content="执行诊断。", timestamp=0),
+    ]}
     started = monotonic()
     try:
         response = stream(spec, context, options)
@@ -89,22 +54,18 @@ async def run_diagnostic(
                     saw_toolcall = True
         message = await response.result()
     except Exception as error:
-        return {
-            "ok": False,
-            "latency_ms": _elapsed_ms(started),
-            "message": _safe_failure(error),
-        }
+        name = type(error).__name__
+        return {"ok": False, "latency_ms": _elapsed_ms(started), "message": _FAILURE_MESSAGES.get(name, f"诊断未通过（{name}）。")}
     latency = _elapsed_ms(started)
-    if message.stop_reason != "toolUse":
-        return {"ok": False, "latency_ms": latency, "message": "模型未以工具调用结束响应。"}
-    if not saw_toolcall:
-        return {"ok": False, "latency_ms": latency, "message": "流式响应缺少工具调用事件。"}
-    calls = [block for block in message.content if isinstance(block, ToolCall)]
-    if len(calls) != 1:
-        return {"ok": False, "latency_ms": latency, "message": "诊断工具调用数量不符合预期。"}
-    call = calls[0]
-    if call.name != DIAGNOSTIC_TOOL_NAME:
-        return {"ok": False, "latency_ms": latency, "message": "诊断工具名称不符合预期。"}
-    if call.arguments != {"token": DIAGNOSTIC_TOKEN}:
-        return {"ok": False, "latency_ms": latency, "message": "诊断工具参数不符合预期。"}
+    calls = [b for b in message.content if isinstance(b, ToolCall)]
+    checks = (
+        (message.stop_reason != "toolUse", "模型未以工具调用结束响应。"),
+        (not saw_toolcall, "流式响应缺少工具调用事件。"),
+        (len(calls) != 1, "诊断工具调用数量不符合预期。"),
+        (bool(calls) and calls[0].name != DIAGNOSTIC_TOOL_NAME, "诊断工具名称不符合预期。"),
+        (bool(calls) and calls[0].arguments != {"token": DIAGNOSTIC_TOKEN}, "诊断工具参数不符合预期。"),
+    )
+    for failed, msg in checks:
+        if failed:
+            return {"ok": False, "latency_ms": latency, "message": msg}
     return {"ok": True, "latency_ms": latency, "message": "诊断通过：流式响应与原生工具调用正常。"}

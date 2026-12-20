@@ -166,7 +166,9 @@ def validate_events(result):
 
 async def check_duplicate_host() -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://localhost:8000"
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://localhost:8000",
+        timeout=30,
     ) as client:
         response = await client.post(
             "/api/agent/run",

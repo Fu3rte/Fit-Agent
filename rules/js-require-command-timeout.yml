@@ -1,0 +1,27 @@
+id: js-require-command-timeout
+language: javascript
+severity: error
+message: "Node 同步子进程调用必须在 options 中显式指定 timeout（0 < timeout <= 300000ms）；常驻进程可添加 `// timeout-exempt: daemon`。"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: ^((child_process|cp)\.)?(execSync|execFileSync|spawnSync)$
+  not:
+    has:
+      field: arguments
+      stopBy: end
+      has:
+        kind: object
+        stopBy: end
+        any:
+          - has:
+              kind: pair
+              stopBy: end
+              has:
+                field: key
+                regex: ^timeout$
+          - has:
+              kind: shorthand_property_identifier
+              stopBy: end
+              regex: ^timeout$

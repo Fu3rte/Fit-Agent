@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from evaluation.dataset import (
-    DatasetError,
     V6_DECISION_REF,
+    DatasetError,
     _approval_report,
     _load_schemas,
     _validator,
@@ -126,7 +126,11 @@ async def test_current_scenario_execution_rejects_historical_dataset(dataset, tm
 
 
 async def test_scenario_execution_binds_frozen_scenario_and_attachments(dataset, tmp_path):
-    from evaluation.scenarios import ScenarioModelUnavailable, execute_scenario, run_selected
+    from evaluation.scenarios import (
+        ScenarioModelUnavailable,
+        execute_scenario,
+        run_selected,
+    )
 
     historical = load_for_evaluation(DATA / "rebuild-v5")
     old = next(item for item in historical.scenarios if item["initial_state"]["profile"] is not None)
@@ -162,7 +166,11 @@ async def test_approved_v6_scenario_enters_isolated_execution(dataset, tmp_path,
     import json
 
     from app import model_config
-    from evaluation.scenarios import ScenarioModelUnavailable, execute_scenario, load_execution
+    from evaluation.scenarios import (
+        ScenarioModelUnavailable,
+        execute_scenario,
+        load_execution,
+    )
 
     monkeypatch.setattr(model_config, "DATA_ROOT", tmp_path / "config")
     scenario = next(item for item in dataset.scenarios if item["initial_state"]["profile"] is not None)

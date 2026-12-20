@@ -4,7 +4,9 @@
     "scripts": {
         "dev:frontend": "cd frontend && npm run dev",
         "dev:backend": "cd backend && uv run --env-file .env python -m uvicorn app.interfaces.http:app --reload --host 127.0.0.1 --port 8000",
-        "dev": "node scripts/dev.mjs"
+        "dev": "node scripts/dev.mjs",
+        "check:timeouts": "node scripts/run-with-timeout.mjs 30 python scripts/check_command_timeouts.py",
+        "check:timeouts:all": "node scripts/run-with-timeout.mjs 60 python scripts/check_command_timeouts.py --all"
     },
     "devDependencies": {
         "concurrently": "^8.2.2"

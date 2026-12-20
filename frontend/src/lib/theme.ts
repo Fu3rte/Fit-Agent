@@ -1,20 +1,11 @@
 export type Theme = "light" | "dark";
-
 const STORAGE_KEY = "fitagent-theme";
 
-export function getTheme(): Theme {
-  const saved = localStorage.getItem(STORAGE_KEY);
-  return saved === "dark" ? "dark" : "light";
-}
-
-/** 模块加载时执行一次，避免首帧闪烁 */
-export function initTheme(): void {
-  document.documentElement.classList.toggle("dark", getTheme() === "dark");
-}
-
-export function setTheme(theme: Theme): void {
+export const getTheme = (): Theme => (localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light");
+export const initTheme = (): void => { document.documentElement.classList.toggle("dark", getTheme() === "dark"); };
+export const setTheme = (theme: Theme): void => {
   localStorage.setItem(STORAGE_KEY, theme);
   document.documentElement.classList.toggle("dark", theme === "dark");
-}
+};
 
 initTheme();

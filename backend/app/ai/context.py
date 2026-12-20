@@ -11,13 +11,9 @@ from app.ai.messages import (
 
 _message_list_adapter = TypeAdapter(list[Message])
 
-
 def _project_messages(messages: list[Message]) -> list[Message]:
     validated = _message_list_adapter.validate_python(messages, strict=True)
-    return _message_list_adapter.validate_python(
-        [message.model_dump(exclude_unset=True) for message in validated], strict=True
-    )
-
+    return _message_list_adapter.validate_python([m.model_dump(exclude_unset=True) for m in validated], strict=True)
 
 def validate_tool_pairs(messages: list[Message]) -> None:
     seen: set[str] = set()
@@ -41,68 +37,40 @@ def validate_tool_pairs(messages: list[Message]) -> None:
     if pending:
         raise ValueError(f"工具调用缺少结果: {', '.join(pending)}")
 
-
 def normalize_context(messages: list[Message]) -> list[Message]:
     projected = _project_messages(messages)
     validate_tool_pairs(projected)
     return projected
 
-
 def get_current_system_message(messages: list[Message]) -> SystemMessage | None:
-    content: list[str] = []
-    sections: dict[str, str] = {}
-    tools: dict[str, Tool] = {}
-    timestamp: int | float | None = None
+    content, sections, tools, timestamp = [], {}, {}, None
     for message in _project_messages(messages):
         if not isinstance(message, SystemMessage):
             continue
         if timestamp is None:
             timestamp = message.timestamp
-        text = (
-            message.content
-            if isinstance(message.content, str)
-            else "\n".join(block.text for block in message.content)
-        )
-        if text:
+        if text := message.content if isinstance(message.content, str) else "\n".join(b.text for b in message.content):
             content.append(text)
-        if message.sections is not None:
-            for name, value in message.sections.items():
-                if value is None:
-                    sections.pop(name, None)
-                else:
-                    sections[name] = value
-        if message.tools_removed is not None:
-            for tool in message.tools_removed:
-                tools.pop(tool.name, None)
-        if message.tools_added is not None:
-            for tool in message.tools_added:
-                tools[tool.name] = tool
+        for name, value in (message.sections or {}).items():
+            sections.pop(name, None) if value is None else sections.__setitem__(name, value)
+        for tool in message.tools_removed or ():
+            tools.pop(tool.name, None)
+        for tool in message.tools_added or ():
+            tools[tool.name] = tool
     if timestamp is None:
         return None
-    state = {
-        "role": "system",
-        "content": "\n\n".join(content),
-        "timestamp": timestamp,
-    }
+    state: dict = {"role": "system", "content": "\n\n".join(content), "timestamp": timestamp}
     if sections:
         state["sections"] = sections
     if tools:
         state["tools_added"] = list(tools.values())
     return SystemMessage.model_validate(state)
 
-
 def get_current_system_prompt(messages: list[Message]) -> str:
-    system = get_current_system_message(messages)
-    if system is None:
+    if (system := get_current_system_message(messages)) is None:
         return ""
-    parts = [system.content]
-    if system.sections is not None:
-        parts.extend(system.sections.values())
-    return "\n\n".join(part for part in parts if part)
-
+    return "\n\n".join(p for p in (system.content, *(system.sections or {}).values()) if p)
 
 def get_current_tools(messages: list[Message]) -> list[Tool]:
     system = get_current_system_message(messages)
-    if system is None or system.tools_added is None:
-        return []
-    return system.tools_added
+    return [] if system is None or system.tools_added is None else system.tools_added

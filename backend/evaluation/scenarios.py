@@ -38,9 +38,7 @@ from app.application.business.retrieval_runtime import ActionRetrievalRuntime
 from app.application.business.service import BusinessService
 from app.application.session.admission import admit_run
 from app.application.session.credentials import CredentialFilter
-from app.application.session.execution import (
-    execute,  # noqa: F401 - 生产执行链路导入校验
-)
+from app.application.session.execution import execute  # noqa: F401
 from app.application.session.positions import set_leaf
 from app.application.session.runtime import (
     RunState,
@@ -59,11 +57,7 @@ from app.domain.business.models import (
     WorkoutContent,
     WorkoutRecord,
 )
-from app.domain.session.models import (
-    SendCommand,
-    SendRequest,
-    SessionMessageEntry,
-)
+from app.domain.session.models import SendCommand, SendRequest, SessionMessageEntry
 from app.infrastructure.persistence.sqlite.business_repository import (
     SqliteBusinessRepository,
 )
@@ -85,6 +79,7 @@ from evaluation.contracts import (
     MetricOutcome,
     ModelInputContext,
     ProposalBinding,
+    ReferenceFact,
     RequestBoundaryEvidence,
     RerankEvidence,
     Sha256,
@@ -102,6 +97,7 @@ from evaluation.deterministic_assertions import (
     AssertionInputError,
     BusinessContentEvidence,
     CancellationEvidence,
+    ContextEvidence,
     DisplayContentEvidence,
     EventIdentity,
     EventTarget,
@@ -155,60 +151,42 @@ SCENARIO_ROOT = BACKEND / "temp" / "evaluation-scenarios"
 DEFAULT_VERSION_DIR = BACKEND / "dataset" / "evaluation" / "rebuild-v6"
 DEFAULT_JUDGE_TIMEOUT = 300.0
 EVENT_TYPES = {"message", "confirm", "cancel", "session_switch", "restart"}
-
-# 运行协议显式选择：历史记录缺少字段时按 Ragas 协议解释。
 RAGAS_PROTOCOL_VERSION = "fit-agent-scenario-ragas-protocol-1"
 EXTERNAL_PROTOCOL_VERSION = "fit-agent-external-scenario-protocol-1"
-SCORING_PROTOCOLS: dict[str, str] = {
-    "ragas": RAGAS_PROTOCOL_VERSION,
-    "external": EXTERNAL_PROTOCOL_VERSION,
-}
+SCORING_PROTOCOLS: dict[str, str] = {"ragas": RAGAS_PROTOCOL_VERSION, "external": EXTERNAL_PROTOCOL_VERSION}
 ScoringMode = Literal["ragas", "external"]
 EXTERNAL_SCORING_SCHEMA = "fit-agent-external-scenario-scoring-1"
 EXTERNAL_SCORING_FILENAME = "external-scoring.json"
+EXECUTION_SCHEMA = "fit-agent-scenario-execution-1"
+EXECUTION_FILENAME = "execution.json"
 
+def _chk(cond: bool, msg: str, exc: type[Exception] = ValueError) -> None:
+    if not cond:
+        raise exc(msg)
 
 class ScenarioError(Exception):
     pass
 
-
 class ScenarioBlocked(ScenarioError):
-    """冻结要求与当前生产协议无法同时满足时停止，并保留可核验依据。"""
-
-    def __init__(
-        self,
-        scenario_id: str,
-        event_id: str | None,
-        reason: str,
-        details: dict | None = None,
-    ) -> None:
-        self.scenario_id = scenario_id
-        self.event_id = event_id
-        self.reason = reason
-        self.details = details
-        self.observed_events = 0
-        self.observed_checkpoints = 0
+    def __init__(self, scenario_id: str, event_id: str | None, reason: str, details: dict | None = None) -> None:
+        self.scenario_id, self.event_id, self.reason, self.details = scenario_id, event_id, reason, details
+        self.observed_events = self.observed_checkpoints = 0
         self.context_gaps: list[str] = []
         self.artifact: ScenarioArtifact | None = None
-        self.execution: "ScenarioExecution | None" = None
+        self.execution: ScenarioExecution | None = None
         super().__init__(f"{scenario_id}/{event_id or '-'}: {reason}")
-
 
 class ScenarioModelUnavailable(ScenarioBlocked):
     pass
 
-
 class ExecutionIdentityError(RuntimeError):
     pass
-
 
 class ScoringResultExists(RuntimeError):
     pass
 
-
 class ArtifactModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_nan=False)
-
 
 class ScenarioPlan(ArtifactModel):
     scenario_id: str
@@ -218,7 +196,6 @@ class ScenarioPlan(ArtifactModel):
     generation_metrics: dict[str, list[str]]
     event_types: dict[str, str]
     tags: list[str]
-
 
 class ExecutionPlan(ArtifactModel):
     run_id: str
@@ -240,7 +217,6 @@ class ExecutionPlan(ArtifactModel):
             raise ValueError("执行计划的评分协议与模式不一致")
         return self
 
-
 class ToolCallCapture(ArtifactModel):
     tool_call_id: str
     tool_name: str
@@ -250,7 +226,6 @@ class ToolCallCapture(ArtifactModel):
     entry_id: str | None = None
     parent_entry_id: str | None = None
     duration_ms: float | None = None
-
 
 class ModelCallCapture(ArtifactModel):
     sequence: int
@@ -265,7 +240,6 @@ class ModelCallCapture(ArtifactModel):
     status: str | None
     input_tokens: int | None
     output_tokens: int | None
-
 
 class EventCapture(ArtifactModel):
     run_id: str
@@ -292,14 +266,12 @@ class EventCapture(ArtifactModel):
     operation_id_reused: bool = False
     error: str | None = None
 
-
 class AssertionCheckpointArtifact(ArtifactModel):
     checkpoint_id: str
     event_id: str
     outcomes: list[AssertionOutcome] = Field(default_factory=list)
     binding_error: str | None = None
     runner_error: str | None = None
-
 
 class GenerationCheckpointArtifact(ArtifactModel):
     checkpoint_id: str
@@ -311,7 +283,6 @@ class GenerationCheckpointArtifact(ArtifactModel):
     request_boundary: RequestBoundaryEvidence | None = None
     runner_error: str | None = None
     incomplete_metrics: list[str] = Field(default_factory=list)
-
 
 class SearchStageRecord(ArtifactModel):
     sequence: int = Field(ge=0)
@@ -328,7 +299,6 @@ class SearchStageRecord(ArtifactModel):
     response_json: dict[str, Any]
     scores: list[float]
     threshold: float | None
-    # 历史记录缺少实验字段时按显式 RRF baseline 解释；新记录保存真实重排证据。
     experiment: Literal["rrf_baseline", "rerank"] = "rrf_baseline"
     rerank: RerankEvidence | None = None
 
@@ -340,7 +310,6 @@ class SearchStageRecord(ArtifactModel):
         elif self.rerank is not None:
             raise ValueError("RRF baseline 记录不得携带重排证据")
         return self
-
 
 class ScenarioArtifact(ArtifactModel):
     run_id: str
@@ -358,65 +327,21 @@ class ScenarioArtifact(ArtifactModel):
     runner_error: str | None = None
     blocked: str | None = None
 
-
-EXECUTION_SCHEMA = "fit-agent-scenario-execution-1"
-EXECUTION_FILENAME = "execution.json"
-
-
-def _require_execution_link(
-    link: EvidenceLink,
-    *,
-    run_id: str,
-    scenario_id: str,
-    event_id: str,
-    checkpoint_id: str,
-) -> None:
-    actual = (
-        link.run_id,
-        link.scenario_id,
-        link.event_id,
-        link.checkpoint_id,
-    )
-    if actual != (run_id, scenario_id, event_id, checkpoint_id):
+def _require_execution_link(link: EvidenceLink, *, run_id: str, scenario_id: str, event_id: str, checkpoint_id: str) -> None:
+    if (link.run_id, link.scenario_id, link.event_id, link.checkpoint_id) != (run_id, scenario_id, event_id, checkpoint_id):
         raise ValueError("证据身份与执行结果不一致")
 
-
-def _require_assertion_links(
-    evidence: AssertionEvidence,
-    *,
-    run_id: str,
-    scenario_id: str,
-    event_id: str,
-    checkpoint_id: str,
-) -> None:
-    for group in (
-        evidence.profile_snapshots,
-        evidence.plan_snapshots,
-        evidence.workout_snapshots,
-        evidence.display_contents,
-        evidence.business_contents,
-        evidence.context_evidence,
-        evidence.tool_results,
-        evidence.rankings,
-        evidence.cancel_evidence,
-    ):
+def _require_assertion_links(evidence: AssertionEvidence, **expected: str) -> None:
+    groups = (
+        evidence.profile_snapshots, evidence.plan_snapshots, evidence.workout_snapshots,
+        evidence.display_contents, evidence.business_contents, evidence.context_evidence,
+        evidence.tool_results, evidence.rankings, evidence.cancel_evidence,
+    )
+    for group in groups:
         for item in group:
-            _require_execution_link(
-                item.checkpoint,
-                run_id=run_id,
-                scenario_id=scenario_id,
-                event_id=event_id,
-                checkpoint_id=checkpoint_id,
-            )
+            _require_execution_link(item.checkpoint, **expected)
     if evidence.parameter_target is not None:
-        _require_execution_link(
-            evidence.parameter_target.checkpoint,
-            run_id=run_id,
-            scenario_id=scenario_id,
-            event_id=event_id,
-            checkpoint_id=checkpoint_id,
-        )
-
+        _require_execution_link(evidence.parameter_target.checkpoint, **expected)
 
 class AssertionCheckpointEvidence(ArtifactModel):
     checkpoint_id: str
@@ -428,25 +353,13 @@ class AssertionCheckpointEvidence(ArtifactModel):
 
     @model_validator(mode="after")
     def validate_entry(self) -> Self:
-        if not self.assertions:
-            raise ValueError("断言检查点必须保留断言定义")
+        _chk(bool(self.assertions), "断言检查点必须保留断言定义")
         for definition in self.assertions:
-            parsed = parse_assertion(definition)
-            if (
-                parsed.checkpoint_id != self.checkpoint_id
-                or parsed.event_id != self.event_id
-            ):
-                raise ValueError("断言定义与执行证据检查点不一致")
-        if self.binding_error is not None and self.runner_error is not None:
-            raise ValueError("断言检查点不能同时携带绑定错误与运行错误")
-        if (
-            self.evidence is None
-            and self.binding_error is None
-            and self.runner_error is None
-        ):
-            raise ValueError("断言检查点缺少证据或错误依据")
+            p = parse_assertion(definition)
+            _chk(p.checkpoint_id == self.checkpoint_id and p.event_id == self.event_id, "断言定义与执行证据检查点不一致")
+        _chk(not (self.binding_error is not None and self.runner_error is not None), "断言检查点不能同时携带绑定错误与运行错误")
+        _chk(not (self.evidence is None and self.binding_error is None and self.runner_error is None), "断言检查点缺少证据或错误依据")
         return self
-
 
 class GenerationCheckpointEvidence(ArtifactModel):
     checkpoint_id: str
@@ -458,37 +371,16 @@ class GenerationCheckpointEvidence(ArtifactModel):
 
     @model_validator(mode="after")
     def validate_entry(self) -> Self:
-        metrics = sorted(row.metric for row in self.applicability)
-        if metrics != sorted(GENERATION_METRICS):
-            raise ValueError("生成检查点必须逐项声明 Faithfulness 与 FactualCorrectness")
+        _chk(sorted(r.metric for r in self.applicability) == sorted(GENERATION_METRICS), "生成检查点必须逐项声明 Faithfulness 与 FactualCorrectness")
         if self.checkpoint is None:
-            if self.request_boundary is not None:
-                raise ValueError("缺失生成检查点时不得携带请求边界")
-            if self.runner_error is None and any(
-                row.applicable for row in self.applicability
-            ):
-                raise ValueError("缺失生成检查点时适用指标必须提供错误依据")
+            _chk(self.request_boundary is None, "缺失生成检查点时不得携带请求边界")
+            _chk(self.runner_error is not None or not any(r.applicable for r in self.applicability), "缺失生成检查点时适用指标必须提供错误依据")
             return self
-        if self.runner_error is not None:
-            raise ValueError("已构造生成检查点时不得携带执行错误")
-        if self.request_boundary is None:
-            raise ValueError("生成检查点必须携带请求边界")
-        if self.checkpoint.checkpoint.checkpoint_id != self.checkpoint_id or (
-            self.checkpoint.checkpoint.event_id != self.event_id
-        ):
-            raise ValueError("生成检查点身份与执行证据不一致")
-        expected = {
-            (row.metric, row.applicable, row.reason)
-            for row in self.checkpoint.applicability
-        }
-        actual = {
-            (row.metric, row.applicable, row.reason)
-            for row in self.applicability
-        }
-        if actual != expected:
-            raise ValueError("生成检查点适用性与冻结证据不一致")
+        _chk(self.runner_error is None, "已构造生成检查点时不得携带执行错误")
+        _chk(self.request_boundary is not None, "生成检查点必须携带请求边界")
+        _chk(self.checkpoint.checkpoint.checkpoint_id == self.checkpoint_id and self.checkpoint.checkpoint.event_id == self.event_id, "生成检查点身份与执行证据不一致")
+        _chk({(r.metric, r.applicable, r.reason) for r in self.applicability} == {(r.metric, r.applicable, r.reason) for r in self.checkpoint.applicability}, "生成检查点适用性与冻结证据不一致")
         return self
-
 
 class ScenarioExecution(ArtifactModel):
     schema_version: str = EXECUTION_SCHEMA
@@ -505,12 +397,8 @@ class ScenarioExecution(ArtifactModel):
     expected_event_ids: list[str]
     expected_checkpoint_ids: list[str]
     events: list[EventCapture]
-    assertion_checkpoints: list[AssertionCheckpointEvidence] = Field(
-        default_factory=list
-    )
-    generation_checkpoints: list[GenerationCheckpointEvidence] = Field(
-        default_factory=list
-    )
+    assertion_checkpoints: list[AssertionCheckpointEvidence] = Field(default_factory=list)
+    generation_checkpoints: list[GenerationCheckpointEvidence] = Field(default_factory=list)
     retrieval: list[SearchStageRecord] = Field(default_factory=list)
     proposal_bindings: dict[str, ProposalBinding]
     generation_metrics: dict[str, list[str]] = Field(default_factory=dict)
@@ -519,100 +407,49 @@ class ScenarioExecution(ArtifactModel):
 
     @model_validator(mode="after")
     def validate_execution(self) -> Self:
-        if self.schema_version != EXECUTION_SCHEMA:
-            raise ValueError("执行结果版本不受支持")
-        if self.status not in {"completed", "blocked", "failed"}:
-            raise ValueError("执行状态必须为 completed、blocked 或 failed")
-        if self.status == "completed" and self.error is not None:
-            raise ValueError("完成执行不得携带错误依据")
-        if self.status != "completed" and self.error is None:
-            raise ValueError("失败或阻断执行必须保留错误依据")
-        if self.status == "completed" and not self.session_ids:
-            raise ValueError("完成执行必须保留会话标识")
-        if self.status == "completed" and self.initial_projection is None:
-            raise ValueError("完成执行必须保留初始状态")
-        observed_events = [event.event_id for event in self.events]
-        if observed_events != self.expected_event_ids[: len(observed_events)]:
-            raise ValueError("执行事件顺序与冻结计划不一致")
-        if self.status == "completed" and observed_events != self.expected_event_ids:
-            raise ValueError("完成执行的事件覆盖不完整")
-        events = {event.event_id: event for event in self.events}
-        if len(events) != len(self.events):
-            raise ValueError("执行结果事件 ID 不能重复")
-        for event in self.events:
-            if event.scenario_id != self.scenario_id:
-                raise ValueError("事件 scenario_id 与执行结果不一致")
+        _chk(self.schema_version == EXECUTION_SCHEMA, "执行结果版本不受支持")
+        _chk(self.status in {"completed", "blocked", "failed"}, "执行状态必须为 completed、blocked 或 failed")
+        if self.status == "completed":
+            _chk(self.error is None, "完成执行不得携带错误依据")
+            _chk(bool(self.session_ids), "完成执行必须保留会话标识")
+            _chk(self.initial_projection is not None, "完成执行必须保留初始状态")
+        else:
+            _chk(self.error is not None, "失败或阻断执行必须保留错误依据")
+        obs = [e.event_id for e in self.events]
+        _chk(obs == self.expected_event_ids[: len(obs)], "执行事件顺序与冻结计划不一致")
+        _chk(self.status != "completed" or obs == self.expected_event_ids, "完成执行的事件覆盖不完整")
+        events = {e.event_id: e for e in self.events}
+        _chk(len(events) == len(self.events), "执行结果事件 ID 不能重复")
+        _chk(not any(e.scenario_id != self.scenario_id for e in self.events), "事件 scenario_id 与执行结果不一致")
         assertion_keys: set[tuple[str, str]] = set()
         for entry in self.assertion_checkpoints:
             key = (entry.event_id, entry.checkpoint_id)
-            if key in assertion_keys:
-                raise ValueError("断言检查点身份不能重复")
+            _chk(key not in assertion_keys, "断言检查点身份不能重复")
             assertion_keys.add(key)
-            if entry.event_id not in events:
-                raise ValueError("断言检查点事件不在执行结果中")
+            _chk(entry.event_id in events, "断言检查点事件不在执行结果中")
             if entry.evidence is not None:
-                _require_execution_link(
-                    entry.evidence.checkpoint,
-                    run_id=self.run_id,
-                    scenario_id=self.scenario_id,
-                    event_id=entry.event_id,
-                    checkpoint_id=entry.checkpoint_id,
-                )
-                _require_assertion_links(
-                    entry.evidence,
-                    run_id=self.run_id,
-                    scenario_id=self.scenario_id,
-                    event_id=entry.event_id,
-                    checkpoint_id=entry.checkpoint_id,
-                )
-        generation_ids: set[str] = set()
+                ids = dict(run_id=self.run_id, scenario_id=self.scenario_id, event_id=entry.event_id, checkpoint_id=entry.checkpoint_id)
+                _require_execution_link(entry.evidence.checkpoint, **ids)
+                _require_assertion_links(entry.evidence, **ids)
+        gen_ids: set[str] = set()
         for entry in self.generation_checkpoints:
-            if entry.checkpoint_id in generation_ids:
-                raise ValueError("生成检查点身份不能重复")
-            generation_ids.add(entry.checkpoint_id)
+            _chk(entry.checkpoint_id not in gen_ids, "生成检查点身份不能重复")
+            gen_ids.add(entry.checkpoint_id)
             event = events.get(entry.event_id)
-            if event is None:
-                raise ValueError("生成检查点事件不在执行结果中")
+            _chk(event is not None, "生成检查点事件不在执行结果中")
             if entry.checkpoint is not None:
-                _require_execution_link(
-                    entry.checkpoint.checkpoint,
-                    run_id=self.run_id,
-                    scenario_id=self.scenario_id,
-                    event_id=entry.event_id,
-                    checkpoint_id=entry.checkpoint_id,
-                )
-                boundary = entry.request_boundary
-                if boundary is None or (
-                    boundary.session_id != event.session_id
-                    or boundary.run_id != event.run_id
-                    or boundary.request_entry_id != event.request_entry_id
-                ):
-                    raise ValueError("请求边界与执行事件不一致")
-        if not generation_ids <= set(self.generation_metrics):
-            raise ValueError("生成检查点不在冻结指标覆盖中")
-        if self.status == "completed" and set(self.generation_metrics) != generation_ids:
-            raise ValueError("完成执行的生成指标覆盖不完整")
+                _require_execution_link(entry.checkpoint.checkpoint, run_id=self.run_id, scenario_id=self.scenario_id, event_id=entry.event_id, checkpoint_id=entry.checkpoint_id)
+                b = entry.request_boundary
+                _chk(b is not None and (b.session_id, b.run_id, b.request_entry_id) == (event.session_id, event.run_id, event.request_entry_id), "请求边界与执行事件不一致")
+        _chk(gen_ids <= set(self.generation_metrics), "生成检查点不在冻结指标覆盖中")
+        _chk(self.status != "completed" or set(self.generation_metrics) == gen_ids, "完成执行的生成指标覆盖不完整")
         for entry in self.generation_checkpoints:
-            expected = [row.metric for row in entry.applicability]
-            if sorted(self.generation_metrics[entry.checkpoint_id]) != sorted(expected):
-                raise ValueError("生成指标与检查点适用性不一致")
-        covered = assertion_keys | {
-            (entry.event_id, entry.checkpoint_id)
-            for entry in self.generation_checkpoints
-        }
-        covered_ids = {checkpoint_id for _, checkpoint_id in covered}
-        if not covered_ids <= set(self.expected_checkpoint_ids):
-            raise ValueError("执行检查点不在冻结计划中")
-        if (
-            self.status == "completed"
-            and covered_ids != set(self.expected_checkpoint_ids)
-        ):
-            raise ValueError("完成执行的检查点覆盖不完整")
-        for record in self.retrieval:
-            if record.run_id != self.run_id or record.scenario_id != self.scenario_id:
-                raise ValueError("检索记录身份与执行结果不一致")
+            _chk(sorted(self.generation_metrics[entry.checkpoint_id]) == sorted(r.metric for r in entry.applicability), "生成指标与检查点适用性不一致")
+        covered = {cid for _, cid in assertion_keys | {(e.event_id, e.checkpoint_id) for e in self.generation_checkpoints}}
+        _chk(covered <= set(self.expected_checkpoint_ids), "执行检查点不在冻结计划中")
+        _chk(self.status != "completed" or covered == set(self.expected_checkpoint_ids), "完成执行的检查点覆盖不完整")
+        _chk(not any(r.run_id != self.run_id or r.scenario_id != self.scenario_id for r in self.retrieval), "检索记录身份与执行结果不一致")
         return self
-
 
 class CoverageArtifact(ArtifactModel):
     expected_scenarios: int
@@ -631,7 +468,6 @@ class CoverageArtifact(ArtifactModel):
     missing: list[str] = Field(default_factory=list)
     missing_metrics: list[str] = Field(default_factory=list)
 
-
 class RunSummary(ArtifactModel):
     run_id: str
     purpose: str
@@ -648,10 +484,7 @@ class RunSummary(ArtifactModel):
     scoring_mode: ScoringMode = "ragas"
     protocol_version: str = RAGAS_PROTOCOL_VERSION
 
-
 class ExternalScoringReadiness(ArtifactModel):
-    """生成检查点的外部评分证据就绪情况；不代表任何新指标适用性。"""
-
     checkpoint_id: str
     event_id: str | None = None
     status: Literal["ready", "no_generation_evidence", "missing"]
@@ -670,10 +503,7 @@ class ExternalScoringReadiness(ArtifactModel):
             raise ValueError("已观察的生成检查点必须保留事件身份")
         return self
 
-
 class ExternalScenarioScoring(ArtifactModel):
-    """外部评分模式下单场景的本地结果：只执行确定性断言，生成评分保留待处理。"""
-
     schema_version: str = EXTERNAL_SCORING_SCHEMA
     scoring_mode: Literal["external"] = "external"
     protocol_version: str = EXTERNAL_PROTOCOL_VERSION
@@ -683,13 +513,9 @@ class ExternalScenarioScoring(ArtifactModel):
     execution_status: Literal["completed", "blocked", "failed"]
     blocked: str | None = None
     runner_error: str | None = None
-    assertion_status: Literal[
-        "passed", "failed", "binding_error", "runner_error", "incomplete"
-    ]
+    assertion_status: Literal["passed", "failed", "binding_error", "runner_error", "incomplete"]
     generation_scoring_status: Literal["pending_external", "incomplete"]
-    applicability_status: Literal["awaiting_external_applicability"] = (
-        "awaiting_external_applicability"
-    )
+    applicability_status: Literal["awaiting_external_applicability"] = "awaiting_external_applicability"
     expected_event_ids: list[str]
     observed_event_ids: list[str]
     expected_checkpoint_ids: list[str]
@@ -701,34 +527,19 @@ class ExternalScenarioScoring(ArtifactModel):
 
     @model_validator(mode="after")
     def validate_scoring(self) -> Self:
-        if self.schema_version != EXTERNAL_SCORING_SCHEMA:
-            raise ValueError("外部评分结果版本不受支持")
-        if self.protocol_version != EXTERNAL_PROTOCOL_VERSION:
-            raise ValueError("外部评分协议版本不受支持")
-        if self.execution_status == "completed":
-            if self.blocked is not None or self.runner_error is not None:
-                raise ValueError("完成执行不得携带阻断或失败依据")
-        elif self.execution_status == "blocked":
-            if self.blocked is None or self.runner_error is not None:
-                raise ValueError("阻断执行必须仅保留阻断依据")
-        elif self.blocked is not None or self.runner_error is None:
-            raise ValueError("失败执行必须仅保留失败依据")
-        assertion_ids = [item.checkpoint_id for item in self.assertions]
-        if len(set(assertion_ids)) != len(assertion_ids):
-            raise ValueError("断言检查点身份不能重复")
-        readiness_ids = [item.checkpoint_id for item in self.generation]
-        if len(set(readiness_ids)) != len(readiness_ids):
-            raise ValueError("外部评分就绪检查点身份不能重复")
-        if self.has_missing_generation_evidence():
-            if self.generation_scoring_status != "incomplete":
-                raise ValueError("存在缺失证据时生成评分状态必须为 incomplete")
-        elif self.generation_scoring_status != "pending_external":
-            raise ValueError("证据齐备时生成评分状态必须为待外部评分")
+        _chk(self.schema_version == EXTERNAL_SCORING_SCHEMA, "外部评分结果版本不受支持")
+        _chk(self.protocol_version == EXTERNAL_PROTOCOL_VERSION, "外部评分协议版本不受支持")
+        _chk(self.execution_status != "completed" or (self.blocked is None and self.runner_error is None), "完成执行不得携带阻断或失败依据")
+        _chk(self.execution_status != "blocked" or (self.blocked is not None and self.runner_error is None), "阻断执行必须仅保留阻断依据")
+        _chk(self.execution_status != "failed" or (self.blocked is None and self.runner_error is not None), "失败执行必须仅保留失败依据")
+        _chk(len({i.checkpoint_id for i in self.assertions}) == len(self.assertions), "断言检查点身份不能重复")
+        _chk(len({i.checkpoint_id for i in self.generation}) == len(self.generation), "外部评分就绪检查点身份不能重复")
+        expected_status = "incomplete" if self.has_missing_generation_evidence() else "pending_external"
+        _chk(self.generation_scoring_status == expected_status, "存在缺失证据时生成评分状态必须为 incomplete" if expected_status == "incomplete" else "证据齐备时生成评分状态必须为待外部评分")
         return self
 
     def has_missing_generation_evidence(self) -> bool:
         return any(item.status == "missing" for item in self.generation)
-
 
 class ExternalCoverageArtifact(ArtifactModel):
     expected_scenarios: int
@@ -747,7 +558,6 @@ class ExternalCoverageArtifact(ArtifactModel):
     missing: list[str] = Field(default_factory=list)
     missing_assertion_checkpoints: list[str] = Field(default_factory=list)
 
-
 class ExternalRunSummary(ArtifactModel):
     run_id: str
     purpose: str
@@ -765,17 +575,14 @@ class ExternalRunSummary(ArtifactModel):
     started_at: str | None = None
     finished_at: str | None = None
 
-
 @dataclass
 class ExternalScenarioOutcome:
     record: ExternalScenarioScoring
     execution: ScenarioExecution
 
-
 class EvaluationRunOutput:
     def __init__(self, run_id: UUID, control) -> None:
-        self.run_id = run_id
-        self.control = control
+        self.run_id, self.control = run_id, control
         self._lock = Lock()
         self.events: list[tuple[str, dict]] = []
         self.terminal: tuple[str, dict] | None = None
@@ -794,16 +601,9 @@ class EvaluationRunOutput:
     def close_normal(self) -> None:
         self.closed = True
 
-
 class EvaluationRunState(RunState):
     def __init__(self, session_id, *, run_id=None, budget_seconds=None) -> None:
-        super().__init__(
-            session_id,
-            create_output=EvaluationRunOutput,
-            budget_seconds=budget_seconds,
-            run_id=run_id,
-        )
-
+        super().__init__(session_id, create_output=EvaluationRunOutput, budget_seconds=budget_seconds, run_id=run_id)
 
 @dataclass
 class RuntimeHandle:
@@ -821,7 +621,6 @@ class RuntimeHandle:
     steering: SteeringCoordinator | None = None
     call_recorder: EvaluationCallRecorder | None = None
     scope_token: Any = None
-    # 检索证据跨重启累积：序号按场景单调递增，事件绑定由 run_scenario 逐事件设置。
     event_id: str | None = None
     search_records: list[SearchStageRecord] = field(default_factory=list)
     search_lock: Lock = field(default_factory=Lock)
@@ -831,36 +630,23 @@ class RuntimeHandle:
         return self.root / "fit-agent.db"
 
     async def open(self) -> None:
-        # 场景执行使用独立容量与故障封闭作用域，避免并发场景互相重置或占用生产单槽。
-        self.scope_token = set_run_scope(
-            f"evaluation:{self.evaluation_run_id}:{self.scenario_id}"
-        )
+        self.scope_token = set_run_scope(f"evaluation:{self.evaluation_run_id}:{self.scenario_id}")
         reset_fault_closure()
         self.database = await open_database(self.db_path)
         self.session_repository = SqliteSessionRepository(self.database)
-        self.service = SessionService(
-            self.session_repository, project_root=self.root
-        )
+        self.service = SessionService(self.session_repository, project_root=self.root)
         await self.service.runs.recover_interrupted()
         self.business_repository = SqliteBusinessRepository(self.database)
         catalog = Catalog.load()
-        replacements = ReplacementCoordinator()
         self.retrieval = ActionRetrievalRuntime()
         self.business = BusinessService(
-            self.business_repository,
-            catalog,
-            self.service.queries,
-            replacements,
-            self.retrieval,
-            search_observer=self._observe_search,
+            self.business_repository, catalog, self.service.queries,
+            ReplacementCoordinator(), self.retrieval, search_observer=self._observe_search,
         )
         self.service.attach_snapshots(self.business.proposals)
         self.confirmations = ConfirmationService(
-            self.business_repository,
-            self.service.queries,
-            self.service.operations,
-            self.service.entries,
-            self.business,
+            self.business_repository, self.service.queries,
+            self.service.operations, self.service.entries, self.business,
         )
         await self.business_repository.recover_interrupted_saves()
         await self.business_repository.recover_interrupted_workout_saves()
@@ -869,9 +655,7 @@ class RuntimeHandle:
         async with self.business_repository.transaction():
             await self.business_repository.replace_exercises(catalog.all())
         self.executor = ThreadPoolExecutor(max_workers=1)
-        self.steering = SteeringCoordinator(
-            self.service, self.service.operations, self.service.runs
-        )
+        self.steering = SteeringCoordinator(self.service, self.service.operations, self.service.runs)
         self.call_recorder = EvaluationCallRecorder(self.root / "model-calls")
         accepting_runs.set()
 
@@ -882,174 +666,88 @@ class RuntimeHandle:
             self.executor.shutdown(wait=True)
         if self.database is not None:
             await self.database.close()
-        self.database = None
-        self.session_repository = None
-        self.service = None
-        self.business_repository = None
-        self.business = None
-        self.confirmations = None
-        self.retrieval = None
-        self.executor = None
-        self.steering = None
-        self.call_recorder = None
+        for attr in ("database", "session_repository", "service", "business_repository", "business", "confirmations", "retrieval", "executor", "steering", "call_recorder"):
+            setattr(self, attr, None)
         if self.scope_token is not None:
             reset_fault_closure()
             reset_run_scope(self.scope_token)
             self.scope_token = None
 
     async def projection(self, session_ids: Sequence[str]) -> BusinessProjection:
-        return await read_business_projection_with_cancellations(
-            self.business_repository, self.service.queries, session_ids
-        )
+        return await read_business_projection_with_cancellations(self.business_repository, self.service.queries, session_ids)
 
     def _observe_search(self, observation: SearchObservation) -> None:
         if self.event_id is None or observation.tool_call_id is None:
-            raise RuntimeError(
-                "检索观测缺少事件或工具调用身份: "
-                f"event={self.event_id} tool_call_id={observation.tool_call_id}"
-            )
-        result = observation.stage.rerank
-        identity = observation.stage.rerank_identity
+            raise RuntimeError(f"检索观测缺少事件或工具调用身份: event={self.event_id} tool_call_id={observation.tool_call_id}")
+        result, identity = observation.stage.rerank, observation.stage.rerank_identity
         if result is None:
-            experiment = "rrf_baseline"
-            rerank_evidence = None
+            experiment, rerank_evidence = "rrf_baseline", None
         else:
             if identity is None:
-                raise RuntimeError(
-                    f"检索观测缺少重排身份: {observation.tool_call_id}"
-                )
+                raise RuntimeError(f"检索观测缺少重排身份: {observation.tool_call_id}")
             experiment = "rerank"
             rerank_evidence = RerankEvidence(
                 mode="rerank",
-                identity={
-                    "model": identity.model,
-                    "endpoint": identity.endpoint,
-                    "text_version": identity.text_version,
-                },
-                scored=[
-                    {
-                        "id": row.id,
-                        "rerank_score": row.rerank_score,
-                        "rrf_rank": row.rrf_rank,
-                    }
-                    for row in result.scored
-                ],
-                usage={
-                    "requests": result.usage.requests,
-                    "prompt_tokens": result.usage.prompt_tokens,
-                    "total_tokens": result.usage.total_tokens,
-                },
+                identity={"model": identity.model, "endpoint": identity.endpoint, "text_version": identity.text_version},
+                scored=[{"id": r.id, "rerank_score": r.rerank_score, "rrf_rank": r.rrf_rank} for r in result.scored],
+                usage={"requests": result.usage.requests, "prompt_tokens": result.usage.prompt_tokens, "total_tokens": result.usage.total_tokens},
                 request_id=result.request_id,
             )
         record = SearchStageRecord(
-            sequence=len(self.search_records),
-            run_id=self.evaluation_run_id,
-            scenario_id=self.scenario_id,
-            event_id=self.event_id,
-            tool_call_id=observation.tool_call_id,
-            index_collection=observation.collection,
-            index_manifest_sha256=sha256_text(observation.manifest_json),
-            index_manifest_json=observation.manifest_json,
+            sequence=len(self.search_records), run_id=self.evaluation_run_id, scenario_id=self.scenario_id,
+            event_id=self.event_id, tool_call_id=observation.tool_call_id, index_collection=observation.collection,
+            index_manifest_sha256=sha256_text(observation.manifest_json), index_manifest_json=observation.manifest_json,
             arguments=observation.arguments.model_dump(mode="json"),
             candidate_pool=[item.id for item in observation.stage.candidate_pool],
             final_model_input=[item.id for item in observation.stage.final_input],
             response_json=observation.stage.response.model_dump(mode="json"),
             scores=[float(item.score) for item in observation.stage.candidate_pool],
-            threshold=None if THRESHOLD is None else float(THRESHOLD),
-            experiment=experiment,
-            rerank=rerank_evidence,
+            threshold=None if THRESHOLD is None else float(THRESHOLD), experiment=experiment, rerank=rerank_evidence,
         )
         with self.search_lock:
             self.search_records.append(record)
 
+def _write_text_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 def _write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2)
-    temporary = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
-
+    _write_text_atomic(path, json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2))
 
 def _append_jsonl(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(
-            json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n"
-        )
-
+        handle.write(json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n")
 
 def _write_json_rows(path: Path, rows: Sequence[Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = "".join(
-        json.dumps(
-            row if isinstance(row, dict) else row.model_dump(mode="json"),
-            ensure_ascii=False,
-            allow_nan=False,
-        )
-        + "\n"
-        for row in rows
-    )
-    temporary = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
-
+    _write_text_atomic(path, "".join(json.dumps(row if isinstance(row, dict) else row.model_dump(mode="json"), ensure_ascii=False, allow_nan=False) + "\n" for row in rows))
 
 def _context_rows(captures: Sequence[EventCapture]) -> list[dict[str, Any]]:
-    return [
-        {
-            "event_id": capture.event_id,
-            "tool_identity_map": capture.tool_identity_map,
-            "context_gaps": [
-                gap.model_dump(mode="json") for gap in capture.context_gaps
-            ],
-        }
-        for capture in captures
-    ]
+    return [{"event_id": c.event_id, "tool_identity_map": c.tool_identity_map, "context_gaps": [g.model_dump(mode="json") for g in c.context_gaps]} for c in captures]
 
-
-def _write_event_evidence(
-    scenario_root: Path, captures: Sequence[EventCapture]
-) -> None:
-    if not captures:
-        return
-    _write_json_rows(
-        scenario_root / "events.jsonl",
-        [capture.model_dump(mode="json") for capture in captures],
-    )
-    _write_json_rows(
-        scenario_root / "context.jsonl", _context_rows(captures)
-    )
-
+def _write_event_evidence(scenario_root: Path, captures: Sequence[EventCapture]) -> None:
+    if captures:
+        _write_json_rows(scenario_root / "events.jsonl", [c.model_dump(mode="json") for c in captures])
+        _write_json_rows(scenario_root / "context.jsonl", _context_rows(captures))
 
 def _frozen_scenario_payload(scenario: dict) -> dict:
-    return {
-        key: value for key, value in scenario.items() if not key.startswith("_")
-    }
-
+    return {k: v for k, v in scenario.items() if not k.startswith("_")}
 
 def frozen_scenario_sha256(scenario: dict) -> str:
     return sha256_text(canonical_json(_frozen_scenario_payload(scenario)))
 
-
 def _dataset_identity(dataset: EvaluationDataset) -> DatasetIdentity:
-    return DatasetIdentity(
-        version=dataset.version,
-        manifest_sha256=dataset.manifest_sha256,
-        content_sha256=dataset.content_sha256,
-        corpus_sha256=dataset.corpus_sha256,
-    )
-
+    return DatasetIdentity(version=dataset.version, manifest_sha256=dataset.manifest_sha256, content_sha256=dataset.content_sha256, corpus_sha256=dataset.corpus_sha256)
 
 def _execution_digest(execution: ScenarioExecution) -> str:
     payload = execution.model_dump(mode="json")
     payload.pop("execution_sha256", None)
     return sha256_text(canonical_json(payload))
 
-
 def _seal_execution(execution: ScenarioExecution) -> ScenarioExecution:
     return execution.model_copy(update={"execution_sha256": _execution_digest(execution)})
-
 
 def verify_execution_identity(
     execution: ScenarioExecution,
@@ -1059,66 +757,35 @@ def verify_execution_identity(
     expected_dataset: DatasetIdentity | None = None,
     expected_scenario_sha256: str | None = None,
 ) -> ScenarioExecution:
-    if _execution_digest(execution) != execution.execution_sha256:
-        raise ExecutionIdentityError("执行结果摘要不一致")
-    if expected_run_id is not None and execution.run_id != expected_run_id:
-        raise ExecutionIdentityError("执行结果 run_id 不一致")
-    if (
-        expected_scenario_id is not None
-        and execution.scenario_id != expected_scenario_id
-    ):
-        raise ExecutionIdentityError("执行结果 scenario_id 不一致")
-    if expected_dataset is not None and execution.dataset != expected_dataset:
-        raise ExecutionIdentityError("执行结果数据身份不一致")
-    if (
-        expected_scenario_sha256 is not None
-        and execution.scenario_sha256 != expected_scenario_sha256
-    ):
-        raise ExecutionIdentityError("执行结果场景身份不一致")
+    checks = (
+        (_execution_digest(execution) != execution.execution_sha256, "执行结果摘要不一致"),
+        (expected_run_id is not None and execution.run_id != expected_run_id, "执行结果 run_id 不一致"),
+        (expected_scenario_id is not None and execution.scenario_id != expected_scenario_id, "执行结果 scenario_id 不一致"),
+        (expected_dataset is not None and execution.dataset != expected_dataset, "执行结果数据身份不一致"),
+        (expected_scenario_sha256 is not None and execution.scenario_sha256 != expected_scenario_sha256, "执行结果场景身份不一致"),
+    )
+    for bad, msg in checks:
+        if bad:
+            raise ExecutionIdentityError(msg)
     return execution
 
-
-def load_execution(
-    path: Path,
-    *,
-    expected_run_id: str | None = None,
-    expected_scenario_id: str | None = None,
-    expected_dataset: DatasetIdentity | None = None,
-    expected_scenario_sha256: str | None = None,
-) -> ScenarioExecution:
+def load_execution(path: Path, **expected: Any) -> ScenarioExecution:
     path = Path(path)
     if path.is_dir():
         path = path / EXECUTION_FILENAME
     try:
-        execution = ScenarioExecution.model_validate_json(
-            path.read_text(encoding="utf-8")
-        )
+        execution = ScenarioExecution.model_validate_json(path.read_text(encoding="utf-8"))
     except Exception as error:
-        raise ExecutionIdentityError(
-            f"执行结果无法解析: {type(error).__name__}: {error}"
-        ) from error
-    return verify_execution_identity(
-        execution,
-        expected_run_id=expected_run_id,
-        expected_scenario_id=expected_scenario_id,
-        expected_dataset=expected_dataset,
-        expected_scenario_sha256=expected_scenario_sha256,
-    )
+        raise ExecutionIdentityError(f"执行结果无法解析: {type(error).__name__}: {error}") from error
+    return verify_execution_identity(execution, **expected)
 
-
-def write_scoring_result(
-    execution: ScenarioExecution,
-    artifact: ScenarioArtifact,
-    *,
-    path: Path,
-) -> None:
+def write_scoring_result(execution: ScenarioExecution, artifact: ScenarioArtifact, *, path: Path) -> None:
     verify_execution_identity(execution)
     if (
         artifact.run_id != execution.run_id
         or artifact.scenario_id != execution.scenario_id
         or artifact.session_ids != execution.session_ids
-        or [event.event_id for event in artifact.events]
-        != [event.event_id for event in execution.events]
+        or [e.event_id for e in artifact.events] != [e.event_id for e in execution.events]
     ):
         raise ExecutionIdentityError("评分结果身份与执行结果不一致")
     path = Path(path)
@@ -1126,18 +793,11 @@ def write_scoring_result(
         raise ScoringResultExists(f"评分产物已存在，拒绝覆盖: {path}")
     _write_json(path, artifact.model_dump(mode="json"))
 
-
-def _failure_artifact(
-    execution: ScenarioExecution, error_text: str
-) -> ScenarioArtifact:
+def _failure_artifact(execution: ScenarioExecution, error_text: str) -> ScenarioArtifact:
     return ScenarioArtifact(
-        run_id=execution.run_id,
-        scenario_id=execution.scenario_id,
-        session_ids=list(execution.session_ids),
-        events=list(execution.events),
-        assertions=[],
-        generation=[],
-        retrieval=list(execution.retrieval),
+        run_id=execution.run_id, scenario_id=execution.scenario_id,
+        session_ids=list(execution.session_ids), events=list(execution.events),
+        assertions=[], generation=[], retrieval=list(execution.retrieval),
         proposal_bindings=dict(execution.proposal_bindings),
         generation_metrics=dict(execution.generation_metrics),
         cancel_evidence=list(execution.cancel_evidence),
@@ -1145,36 +805,21 @@ def _failure_artifact(
         runner_error=sanitize_error_text(error_text),
     )
 
+def _blocked_artifact(execution: ScenarioExecution, error_text: str) -> ScenarioArtifact:
+    return _failure_artifact(execution, error_text).model_copy(
+        update={"blocked": sanitize_error_text(error_text), "runner_error": None}
+    )
 
-def _blocked_artifact(
-    execution: ScenarioExecution, error_text: str
-) -> ScenarioArtifact:
-    return _failure_artifact(execution, error_text).model_copy(update={
-        "blocked": sanitize_error_text(error_text),
-        "runner_error": None,
-    })
-
-
-def select_scenarios(
-    dataset: EvaluationDataset, scenario_ids: Sequence[str] | None
-) -> list[dict]:
-    known = {scenario["scenario_id"]: scenario for scenario in dataset.scenarios}
+def select_scenarios(dataset: EvaluationDataset, scenario_ids: Sequence[str] | None) -> list[dict]:
     if scenario_ids is None:
         return list(dataset.scenarios)
-    selected = []
-    missing = []
-    for scenario_id in scenario_ids:
-        scenario = known.get(scenario_id)
-        if scenario is None:
-            missing.append(scenario_id)
-        else:
-            selected.append(scenario)
+    known = {s["scenario_id"]: s for s in dataset.scenarios}
+    missing = sorted(sid for sid in scenario_ids if sid not in known)
     if missing:
-        raise ScenarioError(f"未知 scenario_id: {sorted(missing)}")
-    if len({item["scenario_id"] for item in selected}) != len(selected):
+        raise ScenarioError(f"未知 scenario_id: {missing}")
+    if len(set(scenario_ids)) != len(scenario_ids):
         raise ScenarioError("scenario_id 不得重复")
-    return selected
-
+    return [known[sid] for sid in scenario_ids]
 
 def scenario_plan(scenario: dict) -> ScenarioPlan:
     checkpoints = {
@@ -1182,80 +827,48 @@ def scenario_plan(scenario: dict) -> ScenarioPlan:
         for key in ("reference", "rubric", "assertions", "metric_applicability")
         for row in scenario[key]
     }
-    generation = {row["checkpoint_id"] for row in scenario["reference"]}
     generation_metrics: dict[str, list[str]] = {}
     for row in scenario["metric_applicability"]:
-        if row["metric"] not in {"faithfulness", "factual_correctness"}:
-            continue
-        generation_metrics.setdefault(row["checkpoint_id"], []).append(row["metric"])
+        if row["metric"] in {"faithfulness", "factual_correctness"}:
+            generation_metrics.setdefault(row["checkpoint_id"], []).append(row["metric"])
     return ScenarioPlan(
         scenario_id=scenario["scenario_id"],
-        event_ids=[event["event_id"] for event in scenario["events"]],
-        checkpoint_ids=sorted({checkpoint_id for checkpoint_id, _ in checkpoints}),
-        generation_checkpoint_ids=sorted(generation),
-        generation_metrics={
-            checkpoint_id: sorted(set(metrics))
-            for checkpoint_id, metrics in sorted(generation_metrics.items())
-        },
-        event_types={event["event_id"]: event["type"] for event in scenario["events"]},
+        event_ids=[e["event_id"] for e in scenario["events"]],
+        checkpoint_ids=sorted({cid for cid, _ in checkpoints}),
+        generation_checkpoint_ids=sorted(row["checkpoint_id"] for row in scenario["reference"]),
+        generation_metrics={cid: sorted(set(ms)) for cid, ms in sorted(generation_metrics.items())},
+        event_types={e["event_id"]: e["type"] for e in scenario["events"]},
         tags=list(scenario["tags"]),
     )
 
-
-def build_execution_plan(
-    dataset: EvaluationDataset,
-    scenarios: Sequence[dict],
-    run_id: str,
-    scoring_mode: ScoringMode = "ragas",
-) -> ExecutionPlan:
-    plans = [scenario_plan(scenario) for scenario in scenarios]
+def build_execution_plan(dataset: EvaluationDataset, scenarios: Sequence[dict], run_id: str, scoring_mode: ScoringMode = "ragas") -> ExecutionPlan:
+    plans = [scenario_plan(s) for s in scenarios]
     return ExecutionPlan(
-        run_id=run_id,
-        purpose="validation",
-        dataset_version=dataset.version,
-        dataset_manifest_sha256=dataset.manifest_sha256,
-        dataset_content_sha256=dataset.content_sha256,
-        scenarios=plans,
-        expected_scenarios=len(plans),
-        expected_events=sum(len(item.event_ids) for item in plans),
-        expected_checkpoints=sum(len(item.checkpoint_ids) for item in plans),
-        expected_metrics=sum(
-            len(metrics)
-            for item in plans
-            for metrics in item.generation_metrics.values()
-        ),
-        scoring_mode=scoring_mode,
-        protocol_version=scoring_protocol(scoring_mode),
+        run_id=run_id, purpose="validation", dataset_version=dataset.version,
+        dataset_manifest_sha256=dataset.manifest_sha256, dataset_content_sha256=dataset.content_sha256,
+        scenarios=plans, expected_scenarios=len(plans),
+        expected_events=sum(len(p.event_ids) for p in plans),
+        expected_checkpoints=sum(len(p.checkpoint_ids) for p in plans),
+        expected_metrics=sum(len(ms) for p in plans for ms in p.generation_metrics.values()),
+        scoring_mode=scoring_mode, protocol_version=scoring_protocol(scoring_mode),
     )
-
 
 def _git_output(root: Path, *arguments: str) -> str:
-    completed = subprocess.run(
+    return subprocess.run(
         ["git", "-C", str(root), *arguments],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    return completed.stdout.strip()
+        check=True, capture_output=True, text=True, encoding="utf-8", timeout=30,
+    ).stdout.strip()
 
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 def _source_digest() -> str:
     paths = [
-        path
-        for root in (BACKEND / "app", BACKEND / "evaluation", BACKEND / "skills")
-        for path in root.rglob("*")
-        if path.is_file()
-        and path.suffix in {".py", ".md"}
-        and "__pycache__" not in path.parts
-    ]
-    paths.extend([BACKEND / "pyproject.toml", BACKEND / "uv.lock"])
-    payload = "\n".join(
-        f"{path.relative_to(BACKEND).as_posix()}:{_file_sha256(path)}"
-        for path in sorted(paths)
-    )
-    return sha256_text(payload)
-
+        p for root in (BACKEND / "app", BACKEND / "evaluation", BACKEND / "skills")
+        for p in root.rglob("*")
+        if p.is_file() and p.suffix in {".py", ".md"} and "__pycache__" not in p.parts
+    ] + [BACKEND / "pyproject.toml", BACKEND / "uv.lock"]
+    return sha256_text("\n".join(f"{p.relative_to(BACKEND).as_posix()}:{_file_sha256(p)}" for p in sorted(paths)))
 
 def code_identity() -> dict:
     commit = _git_output(BACKEND.parent, "rev-parse", "HEAD")
@@ -1264,21 +877,13 @@ def code_identity() -> dict:
     if not lock.is_file():
         raise ScenarioError("缺少 backend/uv.lock，无法生成代码身份")
     return {
-        "commit": commit,
-        "dirty": bool(status),
+        "commit": commit, "dirty": bool(status),
         "lock_sha256": sha256_text(lock.read_text(encoding="utf-8")),
-        "source_sha256": _source_digest(),
-        "status_porcelain": status,
+        "source_sha256": _source_digest(), "status_porcelain": status,
     }
-
 
 def generation_identity(model) -> dict:
-    prompt = build_system_prompt()
-    return {
-        "model": canonical_json(model_identity_summary(model)),
-        "prompt_version": sha256_text(prompt),
-    }
-
+    return {"model": canonical_json(model_identity_summary(model)), "prompt_version": sha256_text(build_system_prompt())}
 
 def retrieval_identity() -> dict:
     from app.application.business.retrieval_config import load_embedding_config
@@ -1286,59 +891,33 @@ def retrieval_identity() -> dict:
     from app.application.business.retrieval_text import ENCODING_RULE_VERSION
     from evaluation.retrieval_support import query_vector_identity
 
-    # 配置层身份：策略、Embedding 模型与查询向量身份；物理索引身份只允许来自实际执行检索的调用。
-    identity: dict[str, Any] = {
-        "strategy": canonical_json(frozen_values()),
-        "encoding_rule_version": ENCODING_RULE_VERSION,
-    }
+    identity: dict[str, Any] = {"strategy": canonical_json(frozen_values()), "encoding_rule_version": ENCODING_RULE_VERSION}
     missing = []
     try:
         config = load_embedding_config()
-        identity["model"] = canonical_json({
-            "model": config.model,
-            "dimensions": config.dimensions,
-            "base_url": sanitize_endpoint(config.base_url),
-        })
-        identity["query_vector_identity"] = canonical_json(
-            query_vector_identity(config, RetrievalCorpus.load())
-        )
+        identity["model"] = canonical_json({"model": config.model, "dimensions": config.dimensions, "base_url": sanitize_endpoint(config.base_url)})
+        identity["query_vector_identity"] = canonical_json(query_vector_identity(config, RetrievalCorpus.load()))
     except Exception as error:
         missing.append(f"retrieval:{type(error).__name__}")
     identity["missing"] = missing
     return identity
 
-
-def executed_index_identity(
-    records: Sequence[SearchStageRecord], retrieval: dict
-) -> None:
-    # 运行索引身份由真实检索调用产生的集合与清单聚合；出现多个身份时登记冲突，禁止事后补填。
-    distinct: dict[tuple[str, str], SearchStageRecord] = {}
+def executed_index_identity(records: Sequence[SearchStageRecord], retrieval: dict) -> None:
+    distinct = {}
     for record in records:
         distinct.setdefault((record.index_collection, record.index_manifest_sha256), record)
     if not distinct:
-        retrieval["missing"] = sorted(set(retrieval["missing"]) | {
-            "retrieval_index_identity:未执行真实检索"
-        })
+        retrieval["missing"] = sorted(set(retrieval["missing"]) | {"retrieval_index_identity:未执行真实检索"})
         return
     if len(distinct) > 1:
-        retrieval["index_conflict"] = canonical_json([
-            {"collection": collection, "manifest_sha256": manifest_sha256}
-            for collection, manifest_sha256 in sorted(distinct)
-        ])
-        retrieval["missing"] = sorted(set(retrieval["missing"]) | {
-            "retrieval_index_identity:单次运行存在多个物理索引身份"
-        })
+        retrieval["index_conflict"] = canonical_json([{"collection": c, "manifest_sha256": m} for c, m in sorted(distinct)])
+        retrieval["missing"] = sorted(set(retrieval["missing"]) | {"retrieval_index_identity:单次运行存在多个物理索引身份"})
         return
     record = next(iter(distinct.values()))
     manifest = json.loads(record.index_manifest_json)
     index_identity = {
-        "collection": record.index_collection,
-        "manifest_sha256": record.index_manifest_sha256,
-        "build_id": str(
-            manifest.get("build_id")
-            or manifest.get("build")
-            or record.index_collection
-        ),
+        "collection": record.index_collection, "manifest_sha256": record.index_manifest_sha256,
+        "build_id": str(manifest.get("build_id") or manifest.get("build") or record.index_collection),
         "compatibility": manifest.get("compatibility"),
     }
     retrieval["index"] = canonical_json(index_identity)
@@ -1347,291 +926,139 @@ def executed_index_identity(
             "query": json.loads(retrieval["query_vector_identity"]),
             "index_manifest_sha256": index_identity["manifest_sha256"],
         }))
-    # 重排身份只来自实际重排记录；历史全部为基线记录时不追加新身份。
     rerank_records = [item for item in records if item.rerank is not None]
     experiments = {item.experiment for item in records}
     if rerank_records:
         identities = {
-            (
-                item.rerank.identity.model,
-                item.rerank.identity.endpoint,
-                item.rerank.identity.text_version,
-            )
-            for item in rerank_records
-            if item.rerank is not None and item.rerank.identity is not None
+            (i.rerank.identity.model, i.rerank.identity.endpoint, i.rerank.identity.text_version)
+            for i in rerank_records if i.rerank is not None and i.rerank.identity is not None
         }
         if len(identities) > 1:
-            retrieval["rerank_conflict"] = canonical_json(
-                [
-                    {"model": model, "endpoint": endpoint, "text_version": version}
-                    for model, endpoint, version in sorted(identities)
-                ]
-            )
-            retrieval["missing"] = sorted(set(retrieval["missing"]) | {
-                "retrieval_rerank_identity:单次运行存在多个重排身份"
-            })
+            retrieval["rerank_conflict"] = canonical_json([{"model": m, "endpoint": e, "text_version": v} for m, e, v in sorted(identities)])
+            retrieval["missing"] = sorted(set(retrieval["missing"]) | {"retrieval_rerank_identity:单次运行存在多个重排身份"})
         elif identities:
-            model, endpoint, version = next(iter(identities))
-            retrieval["rerank"] = canonical_json({
-                "model": model,
-                "endpoint": sha256_text(endpoint),
-                "text_version": version,
-            })
+            m, e, v = next(iter(identities))
+            retrieval["rerank"] = canonical_json({"model": m, "endpoint": sha256_text(e), "text_version": v})
         if experiments != {"rerank"}:
-            retrieval["missing"] = sorted(set(retrieval["missing"]) | {
-                "retrieval_rerank_identity:重排与基线记录混合"
-            })
-    retrieval["experiment"] = (
-        "rerank" if experiments == {"rerank"} else "rrf_baseline"
-    )
-
+            retrieval["missing"] = sorted(set(retrieval["missing"]) | {"retrieval_rerank_identity:重排与基线记录混合"})
+    retrieval["experiment"] = "rerank" if experiments == {"rerank"} else "rrf_baseline"
 
 def _retrieval_secret() -> str | None:
     value = os.environ.get("DASHSCOPE_API_KEY")
     return value if value and value.strip() else None
 
-
 def _active_secrets(model) -> tuple[str, ...]:
-    return tuple(
-        secret for secret in (model.api_key, _retrieval_secret()) if secret
-    )
+    return tuple(s for s in (model.api_key, _retrieval_secret()) if s)
 
-
-def _system_message(model, tools, now: int) -> SystemMessage:
+def _system_message(model, tools, now: int, content: str | None = None) -> SystemMessage:
     return SystemMessage(
-        role="system",
-        content=build_system_prompt(),
-        tools_added=[tool.definition() for tool in tools.values()]
-        + business_tool_declarations(),
-        timestamp=now,
+        role="system", content=build_system_prompt() if content is None else content,
+        tools_added=[tool.definition() for tool in tools.values()] + business_tool_declarations(), timestamp=now,
     )
 
-
-async def _seed_initial_state(
-    runtime: RuntimeHandle, state: dict, now: int
-) -> None:
+async def _seed_initial_state(runtime: RuntimeHandle, state: dict, now: int) -> None:
     repository = runtime.business_repository
     if state["profile"] is not None:
-        content = ProfileContent.model_validate(state["profile"])
         async with repository.transaction():
-            await repository.save_profile(content, 1, now)
+            await repository.save_profile(ProfileContent.model_validate(state["profile"]), 1, now)
     for plan in state["plans"]:
         await repository.insert_plan(PlanRecord.model_validate(plan))
     for workout in state["workouts"]:
         record = WorkoutRecord.model_validate(workout)
         if record.created_at != record.updated_at:
-            raise ScenarioBlocked(
-                "", None, "冻结训练记录的创建与更新时间不一致，无法按生产首次写入语义装载"
-            )
-        first = record.model_copy(
-            update={"version": 1, "updated_at": record.created_at}
-        )
-        await repository.insert_workout(first)
+            raise ScenarioBlocked("", None, "冻结训练记录的创建与更新时间不一致，无法按生产首次写入语义装载")
+        await repository.insert_workout(record.model_copy(update={"version": 1, "updated_at": record.created_at}))
         for version in range(2, record.version + 1):
-            updated = await repository.update_workout(
-                record.id,
-                version - 1,
-                record.content,
-                record.created_at,
-            )
-            if not updated:
-                raise ScenarioBlocked(
-                    "", None, f"训练记录版本装载失败: {record.id}->{version}"
-                )
+            if not await repository.update_workout(record.id, version - 1, record.content, record.created_at):
+                raise ScenarioBlocked("", None, f"训练记录版本装载失败: {record.id}->{version}")
 
-
-def _verify_initial_projection(
-    projection: BusinessProjection, state: dict
-) -> dict:
+def _verify_initial_projection(projection: BusinessProjection, state: dict) -> dict:
     if state["profile"] is None:
         if projection.profile is not None:
-            raise ScenarioBlocked(
-                "", None, "冻结画像为空但隔离库存在画像记录"
-            )
+            raise ScenarioBlocked("", None, "冻结画像为空但隔离库存在画像记录")
     else:
-        expected = ProfileContent.model_validate(state["profile"])
         if projection.profile is None:
             raise ScenarioBlocked("", None, "冻结画像存在但隔离库缺少画像记录")
-        if projection.profile.content != expected:
+        if projection.profile.content != ProfileContent.model_validate(state["profile"]):
             raise ScenarioBlocked("", None, "初始画像内容与冻结状态不一致")
-    plans = {plan.id: plan for plan in projection.plans}
-    if set(plans) != {plan["id"] for plan in state["plans"]}:
-        raise ScenarioBlocked("", None, "初始计划集合与冻结状态不一致")
-    for item in state["plans"]:
-        record = plans[item["id"]]
-        if (
-            record.is_current != item["is_current"]
-            or record.created_at != item["created_at"]
-            or record.content != PlanContent.model_validate(item["content"])
-        ):
-            raise ScenarioBlocked("", None, f"初始计划与冻结状态不一致: {item['id']}")
-    workouts = {workout.id: workout for workout in projection.workouts}
-    if set(workouts) != {workout["id"] for workout in state["workouts"]}:
-        raise ScenarioBlocked("", None, "初始训练记录集合与冻结状态不一致")
-    for item in state["workouts"]:
-        record = workouts[item["id"]]
-        if (
-            record.performed_on != item["performed_on"]
-            or record.version != item["version"]
-            or record.created_at != item["created_at"]
-            or record.updated_at != item["updated_at"]
-            or record.content != WorkoutContent.model_validate(item["content"])
-        ):
-            raise ScenarioBlocked("", None, f"初始训练记录与冻结状态不一致: {item['id']}")
+    def _verify_entry_list(items, frozen, check_fn, kind_label):
+        by_id = {x.id: x for x in items}
+        if set(by_id) != {x["id"] for x in frozen}:
+            raise ScenarioBlocked("", None, f"初始{kind_label}集合与冻结状态不一致")
+        for item in frozen:
+            if not check_fn(by_id[item["id"]], item):
+                raise ScenarioBlocked("", None, f"初始{kind_label}与冻结状态不一致: {item['id']}")
+
+    _verify_entry_list(projection.plans, state["plans"], lambda r, i: r.is_current == i["is_current"] and r.created_at == i["created_at"] and r.content == PlanContent.model_validate(i["content"]), "计划")
+    _verify_entry_list(projection.workouts, state["workouts"], lambda r, i: r.performed_on == i["performed_on"] and r.version == i["version"] and r.created_at == i["created_at"] and r.updated_at == i["updated_at"] and r.content == WorkoutContent.model_validate(i["content"]), "训练记录")
     return {
-        "profile_version": None
-        if projection.profile is None
-        else projection.profile.version,
+        "profile_version": None if projection.profile is None else projection.profile.version,
         "profile_present": projection.profile is not None,
-        "plan_ids": [plan.id for plan in projection.plans],
-        "workout_ids": [workout.id for workout in projection.workouts],
-        "current_plan_id": next(
-            (plan.id for plan in projection.plans if plan.is_current), None
-        ),
+        "plan_ids": [p.id for p in projection.plans],
+        "workout_ids": [w.id for w in projection.workouts],
+        "current_plan_id": next((p.id for p in projection.plans if p.is_current), None),
     }
 
-
-async def _seed_prior_messages(
-    runtime: RuntimeHandle,
-    session_id: str,
-    prior_messages: Sequence[dict],
-    model,
-    tools,
-    now: int,
-) -> None:
+async def _seed_prior_messages(runtime: RuntimeHandle, session_id: str, prior_messages: Sequence[dict], model, tools, now: int) -> None:
     if not prior_messages:
         return
-    repository = runtime.session_repository
-    queries = runtime.service.queries
-    async with repository.transaction():
+    repo, queries = runtime.session_repository, runtime.service.queries
+    async with repo.transaction():
         session = await queries.require_session(session_id)
-        system_entry = SessionMessageEntry(
-            session_id=session_id,
-            id=str(uuid4()),
-            parent_id=None,
-            run_id=None,
-            type="message",
-            messages=[_system_message(model, tools, now)],
-            created_at=now,
-        )
-        await repository.insert_entry(system_entry)
-        parent_id = system_entry.id
+        sys_entry = SessionMessageEntry(session_id=session_id, id=str(uuid4()), parent_id=None, run_id=None, type="message", messages=[_system_message(model, tools, now)], created_at=now)
+        await repo.insert_entry(sys_entry)
+        parent_id = sys_entry.id
         for item in prior_messages:
-            role = item["role"]
-            content = item["content"]
+            role, content = item["role"], item["content"]
             if role == "user":
-                message = UserMessage(role="user", content=content, timestamp=now)
+                msg = UserMessage(role="user", content=content, timestamp=now)
             elif role == "assistant":
                 if model is None:
-                    raise ScenarioBlocked(
-                        "", None, "冻结历史包含助手消息但缺少真实模型配置"
-                    )
-                message = AssistantMessage(
-                    role="assistant",
-                    content=[TextContent(type="text", text=content)],
-                    api=model.api,
-                    provider=model.provider,
-                    model=model.model,
-                    usage=Usage(
-                        input=0,
-                        output=0,
-                        cache_read=0,
-                        cache_write=0,
-                        total_tokens=0,
-                    ),
-                    stop_reason="stop",
-                    timestamp=now,
+                    raise ScenarioBlocked("", None, "冻结历史包含助手消息但缺少真实模型配置")
+                msg = AssistantMessage(
+                    role="assistant", content=[TextContent(type="text", text=content)],
+                    api=model.api, provider=model.provider, model=model.model,
+                    usage=Usage(input=0, output=0, cache_read=0, cache_write=0, total_tokens=0),
+                    stop_reason="stop", timestamp=now,
                 )
             else:
                 raise ScenarioBlocked("", None, f"未知历史角色: {role}")
-            entry = SessionMessageEntry(
-                session_id=session_id,
-                id=str(uuid4()),
-                parent_id=parent_id,
-                run_id=None,
-                type="message",
-                messages=[message],
-                created_at=now,
-            )
-            await repository.insert_entry(entry)
+            entry = SessionMessageEntry(session_id=session_id, id=str(uuid4()), parent_id=parent_id, run_id=None, type="message", messages=[msg], created_at=now)
+            await repo.insert_entry(entry)
             parent_id = entry.id
-        await set_leaf(repository, session, parent_id, now)
+        await set_leaf(repo, session, parent_id, now)
 
-
-def _attachments_for_event(
-    dataset: EvaluationDataset, asset_ids: Sequence[str], event_index: int
-) -> list[dict]:
+def _attachments_for_event(dataset: EvaluationDataset, asset_ids: Sequence[str], event_index: int) -> list[dict]:
     attachments = []
     for asset_id in asset_ids:
         path = dataset.assets[asset_id]
-        data = path.read_bytes()
-        expected = next(
-            row["sha256"]
-            for row in dataset.manifest["assets"]
-            if row["asset_id"] == asset_id
-        )
+        expected = next(r["sha256"] for r in dataset.manifest["assets"] if r["asset_id"] == asset_id)
         if _file_sha256(path) != expected:
             raise ScenarioBlocked("", None, f"附件哈希不符: {asset_id}")
-        attachment_id = str(
-            uuid5(
-                uuid.NAMESPACE_URL,
-                f"fit-agent:evaluation:attachment:{dataset.version}:{asset_id}:{event_index}",
-            )
-        )
-        attachments.append({
-            "kind": "upload",
-            "attachment_id": attachment_id,
-            "file_name": path.name,
-            "data_base64": base64.b64encode(data).decode("ascii"),
-        })
+        attachment_id = str(uuid5(uuid.NAMESPACE_URL, f"fit-agent:evaluation:attachment:{dataset.version}:{asset_id}:{event_index}"))
+        attachments.append({"kind": "upload", "attachment_id": attachment_id, "file_name": path.name, "data_base64": base64.b64encode(path.read_bytes()).decode("ascii")})
     return attachments
 
-
-def _file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _event_attachments(
-    dataset: EvaluationDataset, scenario: dict, event: dict, index: int
-) -> list[dict]:
+def _event_attachments(dataset: EvaluationDataset, scenario: dict, event: dict, index: int) -> list[dict]:
     asset_ids = list(event["attachments"])
     if index == 0 and not asset_ids:
         asset_ids = list(scenario["input"]["attachments"])
     return _attachments_for_event(dataset, asset_ids, index)
 
-
 async def _run_message_event(
-    runtime: RuntimeHandle,
-    dataset: EvaluationDataset,
-    scenario: dict,
-    event: dict,
-    event_index: int,
-    session_id: str,
-    session_ids: Sequence[str],
-    now: int,
-    *,
-    model=None,
-    file_tools=None,
-    system_prompt: str | None = None,
-    budget_seconds: float | None = None,
+    runtime: RuntimeHandle, dataset: EvaluationDataset, scenario: dict, event: dict,
+    event_index: int, session_id: str, session_ids: Sequence[str], now: int,
+    *, model=None, file_tools=None, system_prompt: str | None = None, budget_seconds: float | None = None,
 ) -> EventCapture:
     before = await runtime.projection(session_ids)
     try:
         model = load_model_config() if model is None else model
     except ModelNotConfigured as error:
-        raise ScenarioModelUnavailable(
-            scenario["scenario_id"], event["event_id"], str(error)
-        ) from error
+        raise ScenarioModelUnavailable(scenario["scenario_id"], event["event_id"], str(error)) from error
     secrets = _active_secrets(model)
-    tools = (
-        create_file_tools(session_id, tmp_root=runtime.root / "tmp")
-        if file_tools is None else file_tools
-    )
+    tools = create_file_tools(session_id, tmp_root=runtime.root / "tmp") if file_tools is None else file_tools
     operation_id = str(uuid4())
-    request = SendRequest(
-        text=event["content"] or "",
-        attachments=_event_attachments(dataset, scenario, event, event_index),
-    )
+    request = SendRequest(text=event["content"] or "", attachments=_event_attachments(dataset, scenario, event, event_index))
     captured: dict[str, Any] = {}
 
     async def prepare():
@@ -1640,35 +1067,17 @@ async def _run_message_event(
 
     async def accept(svc, accepted_tools, accepted_secrets):
         return await svc.accept_send(
-            SendCommand(
-                operation_id=operation_id,
-                session_id=session_id,
-                request=request,
-            ),
-            system_message=(
-                _system_message(model, accepted_tools, now)
-                if system_prompt is None else SystemMessage(
-                    role="system", content=system_prompt,
-                    tools_added=[tool.definition() for tool in accepted_tools.values()]
-                    + business_tool_declarations(), timestamp=now,
-                )
-            ),
-            credentials=accepted_secrets,
-            now=now,
+            SendCommand(operation_id=operation_id, session_id=session_id, request=request),
+            system_message=_system_message(model, accepted_tools, now, system_prompt),
+            credentials=accepted_secrets, now=now,
         )
 
     sequence_start = len(runtime.call_recorder.records)
 
-    requested_budget = budget_seconds
-
-    def create_state(session_uuid, *, run_id=None, budget_seconds=None):
-        state = EvaluationRunState(
-            session_uuid, run_id=run_id,
-            budget_seconds=budget_seconds if requested_budget is None else requested_budget,
-        )
+    def create_state(session_uuid, *, run_id=None, budget_seconds=budget_seconds):
+        state = EvaluationRunState(session_uuid, run_id=run_id, budget_seconds=budget_seconds)
         state.observation_factory = lambda: EvaluationObserver(
-            session_id=session_id,
-            run_id=str(state.run_id),
+            session_id=session_id, run_id=str(state.run_id),
             directory=runtime.root / "cache-observation",
             contains=CredentialFilter(captured["secrets"]).contains,
             recorder=runtime.call_recorder,
@@ -1676,306 +1085,147 @@ async def _run_message_event(
         return state
 
     result = await admit_run(
-        service=runtime.service,
-        queries=runtime.service.queries,
-        entries=runtime.service.entries,
-        operations=runtime.service.operations,
-        run_lifecycle=runtime.service.runs,
-        session_id=session_id,
-        operation_id=operation_id,
-        origin="send",
-        operation_request=request,
-        credentials=lambda _session: secrets,
-        prepare=prepare,
-        accept=accept,
-        coordinator=runtime.steering,
-        business=runtime.business,
-        executor=runtime.executor,
-        trace_store=None,
-        cloud_trace=None,
-        create_state=create_state,
-        create_events=_evaluation_events,
+        service=runtime.service, queries=runtime.service.queries, entries=runtime.service.entries,
+        operations=runtime.service.operations, run_lifecycle=runtime.service.runs,
+        session_id=session_id, operation_id=operation_id, origin="send", operation_request=request,
+        credentials=lambda _session: secrets, prepare=prepare, accept=accept,
+        coordinator=runtime.steering, business=runtime.business, executor=runtime.executor,
+        trace_store=None, cloud_trace=None, create_state=create_state, create_events=_evaluation_events,
     )
     if result.state is None:
-        raise ScenarioBlocked(
-            scenario["scenario_id"], event["event_id"], "运行未创建"
-        )
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "运行未创建")
     state = result.state
     await state.task
     after = await runtime.projection(session_ids)
     run = await runtime.service.queries.get_run(session_id, result.outcome.run.id)
     events = list(state.output.events)
-    terminal = state.output.terminal
-    terminal_status = "unknown"
-    terminal_event = None
-    if terminal is not None:
-        terminal_event, terminal_data = terminal
+    terminal_event, terminal_status = (None, "unknown")
+    if state.output.terminal is not None:
+        terminal_event, terminal_data = state.output.terminal
         terminal_status = str(terminal_data.get("status", terminal_event))
-    captures = _tool_calls(events)
     message_end = _last_answer_message(events)
-    answer_text = None
-    answer_message_id = None
-    answer_structured = None
+    answer_text = answer_message_id = answer_structured = None
     if message_end is not None:
         answer_message_id = message_end["entry_id"]
-        entry = await runtime.service.queries.require_entry(
-            session_id, answer_message_id
-        )
+        entry = await runtime.service.queries.require_entry(session_id, answer_message_id)
         if not isinstance(entry, SessionMessageEntry):
-            raise ScenarioBlocked(
-                scenario["scenario_id"], event["event_id"], "回答节点不是消息节点"
-            )
+            raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "回答节点不是消息节点")
         message = entry.messages[0]
         if not isinstance(message, AssistantMessage):
-            raise ScenarioBlocked(
-                scenario["scenario_id"], event["event_id"], "回答节点不是助手消息"
-            )
-        answer_text = message_visible_text(message)
-        answer_structured = structured_answer(message)
-    records = runtime.call_recorder.records[sequence_start:]
+            raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "回答节点不是助手消息")
+        answer_text, answer_structured = message_visible_text(message), structured_answer(message)
     return EventCapture(
-        run_id=str(run.id),
-        scenario_id=scenario["scenario_id"],
-        event_id=event["event_id"],
-        event_type="message",
-        source_event_id=None,
-        session_id=session_id,
-        operation_id=operation_id,
-        request_entry_id=run.request_entry_id,
-        terminal_status=terminal_status,
-        terminal_event=terminal_event,
-        answer_text=answer_text,
-        answer_message_id=answer_message_id,
-        answer_structured=answer_structured,
-        before=before,
-        after=after,
-        tool_calls=captures,
-        model_calls=[_model_call(record) for record in records],
-        error=None
-        if run.status == "completed"
-        else sanitize_error_text(
-            f"{run.status}:{run.error_code or ''}:{run.error_message or ''}"
-        ),
+        run_id=str(run.id), scenario_id=scenario["scenario_id"], event_id=event["event_id"],
+        event_type="message", source_event_id=None, session_id=session_id,
+        operation_id=operation_id, request_entry_id=run.request_entry_id,
+        terminal_status=terminal_status, terminal_event=terminal_event,
+        answer_text=answer_text, answer_message_id=answer_message_id, answer_structured=answer_structured,
+        before=before, after=after, tool_calls=_tool_calls(events),
+        model_calls=[_model_call(r) for r in runtime.call_recorder.records[sequence_start:]],
+        error=None if run.status == "completed" else sanitize_error_text(f"{run.status}:{run.error_code or ''}:{run.error_message or ''}"),
     )
-
 
 def _evaluation_events(publish, guard, parents, record_first_text):
     return _CollectingEvents(publish, guard, parents, record_first_text)
 
-
 class _CollectingEvents:
     def __init__(self, publish, guard, parents, record_first_text) -> None:
-        self._publish = publish
-        self._guard = guard
-        self._parents = parents
-        self._record_first_text = record_first_text
+        self._publish, self._guard, self._parents, self._record_first_text = publish, guard, parents, record_first_text
 
     def custom_message(self, entry) -> None:
-        self._publish("custom_message", {
-            "entry_id": entry.id,
-            "parent_id": entry.parent_id,
-            "run_id": entry.run_id,
-            "created_at": entry.created_at,
-        })
+        self._publish("custom_message", {"entry_id": entry.id, "parent_id": entry.parent_id, "run_id": entry.run_id, "created_at": entry.created_at})
 
     async def emit(self, event) -> None:
         kind = event["type"]
         if kind in {"message_start", "message_update", "message_end"}:
             message = event["message"]
-            text = "".join(
-                block.text
-                for block in message.content
-                if isinstance(block, TextContent)
-            )
-            if text.strip():
+            if any(isinstance(b, TextContent) and b.text.strip() for b in message.content):
                 self._record_first_text()
-            if kind != "message_end":
-                return
-            data = {
-                "message_id": event["message_id"],
-                "entry_id": event["message_id"],
-                "parent_id": self._parents.get(event["message_id"]),
-                "stop_reason": message.stop_reason,
-                "content": message.model_dump(mode="json")["content"],
-            }
-            self._publish(kind, data)
+            if kind == "message_end":
+                mid = event["message_id"]
+                self._publish(kind, {
+                    "message_id": mid, "entry_id": mid, "parent_id": self._parents.get(mid),
+                    "stop_reason": message.stop_reason, "content": message.model_dump(mode="json")["content"],
+                })
         elif kind == "tool_start":
-            self._publish(kind, {
-                "tool_call_id": event["tool_call_id"],
-                "name": event["name"],
-                "arguments": event["arguments"],
-            })
+            self._publish(kind, {k: event[k] for k in ("tool_call_id", "name", "arguments")})
         elif kind == "tool_result":
-            self._publish(kind, {
-                "tool_call_id": event["tool_call_id"],
-                "content": event["content"],
-                "is_error": event["is_error"],
-                "entry_id": event["message_id"],
-                "parent_id": self._parents.get(event["message_id"]),
-            })
+            self._publish(kind, {"tool_call_id": event["tool_call_id"], "content": event["content"], "is_error": event["is_error"], "entry_id": event["message_id"], "parent_id": self._parents.get(event["message_id"])})
         elif kind == "tool_execution_end":
-            self._publish(kind, {
-                "tool_call_id": event["tool_call_id"],
-                "name": event["name"],
-                "content": event["content"],
-                "is_error": event["is_error"],
-                "duration_ms": event["duration_ms"],
-            })
+            self._publish(kind, {k: event[k] for k in ("tool_call_id", "name", "content", "is_error", "duration_ms")})
         elif kind in {"compaction_start", "compaction_end", "custom_message"}:
             self._publish(kind, dict(event))
 
     def tool_update(self, tool_call_id: str, tool_name: str, result) -> None:
         pass
 
-
 def _last_answer_message(events: Sequence[tuple[str, dict]]) -> dict | None:
-    for name, data in reversed(events):
-        if name == "message_end" and data.get("stop_reason") == "stop":
-            return data
-    return None
-
+    return next((data for name, data in reversed(events) if name == "message_end" and data.get("stop_reason") == "stop"), None)
 
 def _tool_calls(events: Sequence[tuple[str, dict]]) -> list[ToolCallCapture]:
-    starts: dict[str, dict] = {}
-    endings: dict[str, dict] = {}
-    results: dict[str, dict] = {}
+    buckets: dict[str, dict[str, dict]] = {"tool_start": {}, "tool_execution_end": {}, "tool_result": {}}
     for name, data in events:
-        call_id = data.get("tool_call_id")
-        if call_id is None:
-            continue
-        if name == "tool_start":
-            starts[call_id] = data
-        elif name == "tool_execution_end":
-            endings[call_id] = data
-        elif name == "tool_result":
-            results[call_id] = data
-    captures = []
-    for call_id in starts:
-        start = starts[call_id]
-        ending = endings.get(call_id, {})
-        result = results.get(call_id, {})
-        captures.append(ToolCallCapture(
-            tool_call_id=call_id,
-            tool_name=start["name"],
-            arguments=start.get("arguments") or {},
-            content=ending.get("content"),
-            is_error=ending.get("is_error"),
-            entry_id=result.get("entry_id"),
-            parent_entry_id=result.get("parent_id"),
-            duration_ms=ending.get("duration_ms"),
-        ))
-    return captures
+        if name in buckets and data.get("tool_call_id") is not None:
+            buckets[name][data["tool_call_id"]] = data
+    return [
+        ToolCallCapture(
+            tool_call_id=cid, tool_name=start["name"], arguments=start.get("arguments") or {},
+            content=buckets["tool_execution_end"].get(cid, {}).get("content"),
+            is_error=buckets["tool_execution_end"].get(cid, {}).get("is_error"),
+            entry_id=buckets["tool_result"].get(cid, {}).get("entry_id"),
+            parent_entry_id=buckets["tool_result"].get(cid, {}).get("parent_id"),
+            duration_ms=buckets["tool_execution_end"].get(cid, {}).get("duration_ms"),
+        )
+        for cid, start in buckets["tool_start"].items()
+    ]
 
-
-def _model_call(record) -> ModelCallCapture:
-    return ModelCallCapture(
-        sequence=record.sequence,
-        call_kind=record.call_kind,
-        message_id=record.message_id,
-        compaction_id=record.compaction_id,
-        api=record.api,
-        provider=record.provider,
-        model=record.model,
-        request_sha256=record.request_sha256,
-        request_path=record.request_path,
-        status=record.status,
-        input_tokens=record.input_tokens,
-        output_tokens=record.output_tokens,
-    )
-
+def _model_call(r) -> ModelCallCapture:
+    return ModelCallCapture(**{k: getattr(r, k) for k in ("sequence", "call_kind", "message_id", "compaction_id", "api", "provider", "model", "request_sha256", "request_path", "status", "input_tokens", "output_tokens")})
 
 def _answer_call(runtime: RuntimeHandle, capture: EventCapture):
     if capture.answer_message_id is None:
-        raise ScenarioBlocked(
-            capture.scenario_id, capture.event_id, "缺少回答生成调用"
-        )
-    matching = [
-        record
-        for record in runtime.call_recorder.records
-        if record.message_id == capture.answer_message_id
-    ]
-    successful = [record for record in matching if record.status == "stop"]
+        raise ScenarioBlocked(capture.scenario_id, capture.event_id, "缺少回答生成调用")
+    matching = [r for r in runtime.call_recorder.records if r.message_id == capture.answer_message_id]
+    successful = [r for r in matching if r.status == "stop"]
     chosen = successful[-1] if successful else (matching[-1] if matching else None)
     if chosen is None:
-        raise ScenarioBlocked(
-            capture.scenario_id, capture.event_id, "回答未关联真实模型请求"
-        )
+        raise ScenarioBlocked(capture.scenario_id, capture.event_id, "回答未关联真实模型请求")
     return chosen
-
 
 def _answer_request(runtime: RuntimeHandle, capture: EventCapture) -> dict:
     return runtime.call_recorder.requests[_answer_call(runtime, capture).sequence]
 
-
-async def _answer_nodes(
-    runtime: RuntimeHandle, capture: EventCapture
-) -> RequestNodes:
-    # 候选池固定到被评分请求的真实边界：回答节点的父亲即本次模型调用读取投影时的位置，
-    # 之后的 Steering 消费、后续轮次与压缩都不改变本次请求实际可见的节点集合。
-    entry = await runtime.service.queries.require_entry(
-        capture.session_id, capture.answer_message_id
-    )
+async def _answer_nodes(runtime: RuntimeHandle, capture: EventCapture) -> RequestNodes:
+    entry = await runtime.service.queries.require_entry(capture.session_id, capture.answer_message_id)
     if entry.parent_id is None:
         raise ContextMappingError("回答节点缺少父节点，无法定位请求投影边界")
-    return await read_request_nodes(
-        runtime.service.queries, capture.session_id, entry.parent_id
-    )
-
+    return await read_request_nodes(runtime.service.queries, capture.session_id, entry.parent_id)
 
 def _entry_to_event(captures: Sequence[EventCapture]) -> dict[str, str]:
-    mapping = {}
-    for capture in captures:
-        if capture.request_entry_id is not None:
-            mapping[capture.request_entry_id] = capture.event_id
-    return mapping
+    return {c.request_entry_id: c.event_id for c in captures if c.request_entry_id is not None}
 
+def _bindings_for_projection(runtime: RuntimeHandle, projection: BusinessProjection, entry_to_event: dict[str, str], operation_by_ref: dict[str, str]) -> dict[str, ProposalBinding]:
+    return build_proposal_bindings(projection, entry_to_event, operation_by_ref)
 
-def _bindings_for_projection(
-    runtime: RuntimeHandle,
-    projection: BusinessProjection,
-    entry_to_event: dict[str, str],
-    operation_by_ref: dict[str, str],
-) -> dict[str, ProposalBinding]:
-    return build_proposal_bindings(
-        projection, entry_to_event, operation_by_ref
-    )
-
-
-def _binding_for(
-    bindings: dict[str, ProposalBinding], reference: str
-) -> ProposalBinding:
+def _binding_for(bindings: dict[str, ProposalBinding], reference: str) -> ProposalBinding:
     binding = bindings.get(reference)
     if binding is None:
         raise AssertionInputError(f"proposal_ref 缺少唯一真实绑定: {reference}")
     return binding
 
-
-def _message_state_target(
-    scenario: dict, event: dict, assertions: Sequence[dict]
-) -> EventTarget | None:
-    # 消息检查点没有事件目标：失效迁移的目标只能来自场景中明确的后续取消事件目标。
-    transitions = [
-        assertion
-        for assertion in assertions
-        if assertion["kind"] == "state_transition"
-        and assertion["to_status"] == "invalidated"
-        and assertion["event_id"] == event["event_id"]
-    ]
+def _message_state_target(scenario: dict, event: dict, assertions: Sequence[dict]) -> EventTarget | None:
+    transitions = [a for a in assertions if a["kind"] == "state_transition" and a["to_status"] == "invalidated" and a["event_id"] == event["event_id"]]
     if not transitions:
         return None
-    kinds = {assertion["business_kind"] for assertion in transitions}
+    kinds = {a["business_kind"] for a in transitions}
     if len(kinds) != 1:
         raise AssertionInputError("消息检查点的失效状态迁移目标不唯一")
     business_kind = next(iter(kinds))
-    order = {
-        row["event_id"]: index for index, row in enumerate(scenario["events"])
-    }
+    order = {row["event_id"]: i for i, row in enumerate(scenario["events"])}
     current = order[event["event_id"]]
     candidates = []
     for row in scenario["events"]:
-        if row["type"] != "cancel" or row["target"] is None:
-            continue
-        if order[row["event_id"]] <= current:
+        if row["type"] != "cancel" or row["target"] is None or order[row["event_id"]] <= current:
             continue
         source = row["source_event_id"]
         if source not in order or order[source] >= current:
@@ -1983,919 +1233,355 @@ def _message_state_target(
         target = event_target_for(row)
         if target is None or target.business_kind != business_kind:
             continue
-        expected = f"{business_kind}-proposal-{source}"
-        if target.proposal_ref != expected:
+        if target.proposal_ref != f"{business_kind}-proposal-{source}":
             raise AssertionInputError("取消事件目标与触发提案不一致")
         candidates.append(target)
     if len(candidates) != 1:
-        raise AssertionInputError(
-            "消息检查点的失效状态迁移缺少唯一后续取消事件目标"
-        )
+        raise AssertionInputError("消息检查点的失效状态迁移缺少唯一后续取消事件目标")
     return candidates[0]
 
-
-def _checkpoint_cancel_evidence(
-    item: CancelEvidence, link: EvidenceLink
-) -> CancellationEvidence:
+def _checkpoint_cancel_evidence(item: CancelEvidence, link: EvidenceLink) -> CancellationEvidence:
     return CancellationEvidence(
-        checkpoint=link,
-        session_id=item.session_id,
-        assistant_run_id=item.run_id,
-        request_entry_id=item.request_entry_id,
-        source_entry_id=item.source_entry_id,
-        result_entry_id=item.result_entry_id,
-        tool_call_id=item.tool_call_id,
-        business_kind=item.business_kind,
-        proposal_id=item.proposal_id,
-        result=item.result,
+        checkpoint=link, session_id=item.session_id, assistant_run_id=item.run_id,
+        request_entry_id=item.request_entry_id, source_entry_id=item.source_entry_id,
+        result_entry_id=item.result_entry_id, tool_call_id=item.tool_call_id,
+        business_kind=item.business_kind, proposal_id=item.proposal_id, result=item.result,
     )
-
 
 def _event_identity(capture: EventCapture) -> EventIdentity | None:
     if capture.request_entry_id is None:
         return None
-    return EventIdentity(
-        session_id=capture.session_id,
-        run_id=capture.run_id,
-        request_entry_id=capture.request_entry_id,
-    )
-
+    return EventIdentity(session_id=capture.session_id, run_id=capture.run_id, request_entry_id=capture.request_entry_id)
 
 async def _assertion_evidence(
-    runtime: RuntimeHandle,
-    scenario: dict,
-    event: dict,
-    capture: EventCapture,
-    checkpoint_id: str,
-    assertions: Sequence[dict],
-    bindings: dict[str, ProposalBinding],
+    runtime: RuntimeHandle, scenario: dict, event: dict, capture: EventCapture,
+    checkpoint_id: str, assertions: Sequence[dict], bindings: dict[str, ProposalBinding],
 ) -> AssertionEvidence:
-    link = EvidenceLink(
-        run_id=scenario["_evaluation_run_id"],
-        scenario_id=scenario["scenario_id"],
-        event_id=event["event_id"],
-        checkpoint_id=checkpoint_id,
-    )
-    references = {
-        assertion["proposal_ref"]
-        for assertion in assertions
-        if "proposal_ref" in assertion
-    }
+    link = EvidenceLink(run_id=scenario["_evaluation_run_id"], scenario_id=scenario["scenario_id"], event_id=event["event_id"], checkpoint_id=checkpoint_id)
+    references = {a["proposal_ref"] for a in assertions if "proposal_ref" in a}
     target = event_target_for(event)
     if target is None and event["type"] == "message":
         target = _message_state_target(scenario, event, assertions)
     if target is not None:
         references.add(target.proposal_ref)
     proposal_bindings = [_binding_for(bindings, ref) for ref in sorted(references)]
-    if not proposal_bindings and capture.request_entry_id is not None and any(
-        assertion["kind"]
-        in ("equipment_restriction", "forbidden_exercise", "parameter_preserved")
-        for assertion in assertions
-    ):
-        # 内容类断言不声明 proposal_ref；归属只认本事件请求入口创建的待确认提案。
+    if not proposal_bindings and capture.request_entry_id is not None and any(a["kind"] in ("equipment_restriction", "forbidden_exercise", "parameter_preserved") for a in assertions):
         proposal_bindings = [
-            binding
-            for binding in bindings.values()
-            if any(
-                proposal.business_kind == binding.business_kind
-                and proposal.proposal_id == binding.proposal_id
-                and proposal.request_entry_id == capture.request_entry_id
-                for proposal in capture.after.proposals
-            )
+            b for b in bindings.values()
+            if any(p.business_kind == b.business_kind and p.proposal_id == b.proposal_id and p.request_entry_id == capture.request_entry_id for p in capture.after.proposals)
         ]
-    before = capture.before
-    after = capture.after
-    profile_snapshots = []
-    plan_snapshots = []
-    workout_snapshots = []
-    display_contents = []
-    business_contents = []
+    profile_snapshots, plan_snapshots, workout_snapshots = [], [], []
+    display_contents, business_contents = [], []
+    snapshot_specs = {
+        "profile": ("get_snapshot", ProfileSnapshotEvidence, profile_snapshots),
+        "plan": ("get_plan_snapshot", PlanSnapshotEvidence, plan_snapshots),
+        "workout": ("get_workout_snapshot", WorkoutSnapshotEvidence, workout_snapshots),
+    }
     for binding in proposal_bindings:
-        if binding.business_kind == "profile":
-            snapshot = await runtime.business_repository.get_snapshot(
-                binding.proposal_id
-            )
-            if snapshot is not None:
-                profile_snapshots.append(ProfileSnapshotEvidence(
-                    proposal_ref=binding.proposal_ref,
-                    checkpoint=link,
-                    snapshot=snapshot,
-                ))
-        elif binding.business_kind == "plan":
-            snapshot = await runtime.business_repository.get_plan_snapshot(
-                binding.proposal_id
-            )
-            if snapshot is not None:
-                plan_snapshots.append(PlanSnapshotEvidence(
-                    proposal_ref=binding.proposal_ref,
-                    checkpoint=link,
-                    snapshot=snapshot,
-                ))
-        else:
-            snapshot = await runtime.business_repository.get_workout_snapshot(
-                binding.proposal_id
-            )
-            if snapshot is not None:
-                workout_snapshots.append(WorkoutSnapshotEvidence(
-                    proposal_ref=binding.proposal_ref,
-                    checkpoint=link,
-                    snapshot=snapshot,
-                ))
+        getter, cls, dest = snapshot_specs[binding.business_kind]
+        snapshot = await getattr(runtime.business_repository, getter)(binding.proposal_id)
+        if snapshot is not None:
+            dest.append(cls(proposal_ref=binding.proposal_ref, checkpoint=link, snapshot=snapshot))
         if binding.display_entry_id is not None:
-            entry = await runtime.service.queries.require_entry(
-                capture.session_id, binding.display_entry_id
-            )
-            content, tool_call_id, tool_name = display_content_for(
-                entry, binding.business_kind
-            )
+            entry = await runtime.service.queries.require_entry(capture.session_id, binding.display_entry_id)
+            content, tool_call_id, tool_name = display_content_for(entry, binding.business_kind)
             display_contents.append(DisplayContentEvidence(
-                proposal_ref=binding.proposal_ref,
-                business_kind=binding.business_kind,
-                checkpoint=link,
-                display_entry_id=binding.display_entry_id,
-                tool_call_id=tool_call_id,
-                tool_name=tool_name,
-                content=content,
+                proposal_ref=binding.proposal_ref, business_kind=binding.business_kind, checkpoint=link,
+                display_entry_id=binding.display_entry_id, tool_call_id=tool_call_id, tool_name=tool_name, content=content,
             ))
-    entries = _relevant_contents(
-        after, capture, target, proposal_bindings
-    )
-    for binding, proposal in entries:
-        has_display = any(
-            item.proposal_ref == binding.proposal_ref
-            for item in display_contents
-        )
+    displayed_refs = {item.proposal_ref for item in display_contents}
+    for binding, proposal in _relevant_contents(capture.after, capture, target, proposal_bindings):
         business_contents.append(BusinessContentEvidence(
-            business_kind=binding.business_kind,
-            source="display" if has_display else "proposal",
-            checkpoint=link,
-            proposal_ref=binding.proposal_ref,
-            payload=proposal_payload(proposal, binding.business_kind).model_dump(
-                mode="json"
-            ),
+            business_kind=binding.business_kind, source="display" if binding.proposal_ref in displayed_refs else "proposal",
+            checkpoint=link, proposal_ref=binding.proposal_ref,
+            payload=proposal_payload(proposal, binding.business_kind).model_dump(mode="json"),
         ))
     parameter_target = None
-    parameter_refs = {
-        assertion["proposal_ref"]
-        for assertion in assertions
-        if assertion["kind"] == "parameter_preserved"
-        and "proposal_ref" in assertion
-    }
+    parameter_refs = {a["proposal_ref"] for a in assertions if a["kind"] == "parameter_preserved" and "proposal_ref" in a}
     if parameter_refs:
         if len(parameter_refs) != 1:
             raise AssertionInputError("参数断言的 proposal_ref 不唯一")
-        reference = next(iter(parameter_refs))
-        parameter_target = next(
-            (
-                item
-                for item in business_contents
-                if item.proposal_ref == reference
-            ),
-            None,
-        )
-    elif any(
-        assertion["kind"] == "parameter_preserved" for assertion in assertions
-    ):
+        ref = next(iter(parameter_refs))
+        parameter_target = next((i for i in business_contents if i.proposal_ref == ref), None)
+    elif any(a["kind"] == "parameter_preserved" for a in assertions):
         if len(business_contents) != 1:
             raise AssertionInputError("参数断言缺少唯一目标业务内容")
         parameter_target = business_contents[0]
-    context_evidence = []
-    tool_results = []
-    rankings = []
+    context_evidence, tool_results, rankings = [], [], []
     if capture.answer_message_id is not None:
         call = _answer_call(runtime, capture)
         request = runtime.call_recorder.requests[call.sequence]
         request_nodes = await _answer_nodes(runtime, capture)
-        current_entries = current_input_entry_ids(
-            request_nodes.nodes, capture.run_id, capture.request_entry_id
-        )
-        mapping = context_items_from_request(
-            request,
-            api=call.api,
-            session_id=capture.session_id,
-            current_entry_ids=current_entries,
-            nodes=request_nodes.nodes,
-            tool_nodes=request_nodes.tool_nodes,
-        )
+        current_entries = current_input_entry_ids(request_nodes.nodes, capture.run_id, capture.request_entry_id)
+        mapping = context_items_from_request(request, api=call.api, session_id=capture.session_id, current_entry_ids=current_entries, nodes=request_nodes.nodes, tool_nodes=request_nodes.tool_nodes)
         capture.tool_identity_map = dict(mapping.tool_identity_map)
         capture.context_gaps = list(mapping.gaps)
         if mapping.ambiguous:
-            raise ContextAmbiguousError(
-                "模型上下文存在无法按真实节点身份绑定的正文: "
-                + "; ".join(gap.reason for gap in mapping.gaps if gap.ambiguous)
-            )
-        from evaluation.deterministic_assertions import ContextEvidence
-
-        for item in mapping.items:
-            context_evidence.append(ContextEvidence(checkpoint=link, item=item))
-        full_by_visible = tool_nodes_by_visible(
-            request_nodes.tool_nodes, call.api
-        )
+            raise ContextAmbiguousError("模型上下文存在无法按真实节点身份绑定的正文: " + "; ".join(g.reason for g in mapping.gaps if g.ambiguous))
+        context_evidence = [ContextEvidence(checkpoint=link, item=item) for item in mapping.items]
+        full_by_visible = tool_nodes_by_visible(request_nodes.tool_nodes, call.api)
         for item in mapping.items:
             if item.source != "tool_result":
                 continue
             node = full_by_visible.get(item.tool_call_id)
             if node is None:
-                raise ContextMappingError(
-                    f"工具结果缺少完整持久化正文: {item.tool_call_id}"
-                )
-            tool_results.append(ToolResultEvidence(
-                checkpoint=link,
-                tool_call_id=item.tool_call_id,
-                tool_name=item.tool_name,
-                content=node.content,
-            ))
-            if (
-                item.tool_name == "search_exercises"
-                and not item.truncated
-                and not node.is_error
-            ):
+                raise ContextMappingError(f"工具结果缺少完整持久化正文: {item.tool_call_id}")
+            tool_results.append(ToolResultEvidence(checkpoint=link, tool_call_id=item.tool_call_id, tool_name=item.tool_name, content=node.content))
+            if item.tool_name == "search_exercises" and not item.truncated and not node.is_error:
                 try:
-                    search = search_evidence_from_tool(
-                        node.content, item.tool_call_id
-                    )
+                    search = search_evidence_from_tool(node.content, item.tool_call_id)
                 except (ValueError, KeyError) as error:
-                    raise ContextMappingError(
-                        f"检索证据无法构造: {item.tool_call_id}: {error}"
-                    ) from error
-                rankings.append(RankingEvidence(
-                    checkpoint=link,
-                    tool_call_id=item.tool_call_id,
-                    tool_name=item.tool_name,
-                    search=search,
-                ))
+                    raise ContextMappingError(f"检索证据无法构造: {item.tool_call_id}: {error}") from error
+                rankings.append(RankingEvidence(checkpoint=link, tool_call_id=item.tool_call_id, tool_name=item.tool_name, search=search))
     cancel_evidence = []
     if capture.cancel_evidence is not None:
-        cancel_evidence.append(
-            _checkpoint_cancel_evidence(capture.cancel_evidence, link)
-        )
+        cancel_evidence.append(_checkpoint_cancel_evidence(capture.cancel_evidence, link))
     elif event["type"] == "message" and capture.request_entry_id is not None:
-        for item in await read_cancel_evidence(
-            runtime.service.queries, [capture.session_id]
-        ):
-            if (
-                item.session_id == capture.session_id
-                and item.run_id == capture.run_id
-                and item.request_entry_id == capture.request_entry_id
-            ):
+        for item in await read_cancel_evidence(runtime.service.queries, [capture.session_id]):
+            if (item.session_id, item.run_id, item.request_entry_id) == (capture.session_id, capture.run_id, capture.request_entry_id):
                 cancel_evidence.append(_checkpoint_cancel_evidence(item, link))
     return AssertionEvidence(
-        checkpoint=link,
-        event_type=event["type"],
-        event_target=target,
-        event_identity=_event_identity(capture),
-        before=before,
-        after=after,
-        proposal_bindings=proposal_bindings,
-        profile_snapshots=profile_snapshots,
-        plan_snapshots=plan_snapshots,
-        workout_snapshots=workout_snapshots,
-        display_contents=display_contents,
-        business_contents=business_contents,
-        parameter_target=parameter_target,
-        context_evidence=context_evidence,
-        tool_results=tool_results,
-        rankings=rankings,
-        cancel_evidence=cancel_evidence,
+        checkpoint=link, event_type=event["type"], event_target=target, event_identity=_event_identity(capture),
+        before=capture.before, after=capture.after, proposal_bindings=proposal_bindings,
+        profile_snapshots=profile_snapshots, plan_snapshots=plan_snapshots, workout_snapshots=workout_snapshots,
+        display_contents=display_contents, business_contents=business_contents, parameter_target=parameter_target,
+        context_evidence=context_evidence, tool_results=tool_results, rankings=rankings, cancel_evidence=cancel_evidence,
     )
 
+def _relevant_contents(projection: BusinessProjection, capture: EventCapture, target, bindings: Sequence[ProposalBinding]) -> list[tuple[ProposalBinding, Any]]:
+    def find(b: ProposalBinding):
+        return next(p for p in projection.proposals if p.business_kind == b.business_kind and p.proposal_id == b.proposal_id)
 
-def _relevant_contents(
-    projection: BusinessProjection,
-    capture: EventCapture,
-    target,
-    bindings: Sequence[ProposalBinding],
-) -> list[tuple[ProposalBinding, Any]]:
     if target is not None:
-        return [
-            (
-                binding,
-                next(
-                    proposal
-                    for proposal in projection.proposals
-                    if proposal.business_kind == binding.business_kind
-                    and proposal.proposal_id == binding.proposal_id
-                ),
-            )
-            for binding in bindings
-            if binding.proposal_ref == target.proposal_ref
-        ]
+        return [(b, find(b)) for b in bindings if b.proposal_ref == target.proposal_ref]
     if capture.event_type == "message" and capture.request_entry_id is not None:
-        selected = [
-            binding
-            for binding in bindings
-            if any(
-                proposal.request_entry_id == capture.request_entry_id
-                for proposal in projection.proposals
-                if proposal.business_kind == binding.business_kind
-                and proposal.proposal_id == binding.proposal_id
-            )
-        ]
-        return [
-            (
-                binding,
-                next(
-                    proposal
-                    for proposal in projection.proposals
-                    if proposal.business_kind == binding.business_kind
-                    and proposal.proposal_id == binding.proposal_id
-                ),
-            )
-            for binding in selected
-        ]
+        return [(b, find(b)) for b in bindings if find(b).request_entry_id == capture.request_entry_id]
     return []
 
-
-def _assertion_error_artifact(
-    checkpoint_id: str, event_id: str, error: AssertionInputError
-) -> AssertionCheckpointArtifact:
-    message = str(error)
-    binding_failure = "proposal_ref" in message or "绑定" in message
-    return AssertionCheckpointArtifact(
-        checkpoint_id=checkpoint_id,
-        event_id=event_id,
-        binding_error=message if binding_failure else None,
-        runner_error=None if binding_failure else message,
-    )
-
+def _assertion_error_artifact(checkpoint_id: str, event_id: str, error: AssertionInputError) -> AssertionCheckpointArtifact:
+    msg = str(error)
+    is_binding = "proposal_ref" in msg or "绑定" in msg
+    return AssertionCheckpointArtifact(checkpoint_id=checkpoint_id, event_id=event_id, binding_error=msg if is_binding else None, runner_error=None if is_binding else msg)
 
 async def _assertion_checkpoint_evidence(
-    runtime: RuntimeHandle,
-    dataset: EvaluationDataset,
-    scenario: dict,
-    event: dict,
-    capture: EventCapture,
-    bindings: dict[str, ProposalBinding],
+    runtime: RuntimeHandle, dataset: EvaluationDataset, scenario: dict, event: dict,
+    capture: EventCapture, bindings: dict[str, ProposalBinding],
 ) -> list[AssertionCheckpointEvidence]:
     grouped: dict[str, list[dict]] = {}
-    for assertion in scenario["assertions"]:
-        if assertion["event_id"] != event["event_id"]:
-            continue
-        grouped.setdefault(assertion["checkpoint_id"], []).append(assertion)
+    for a in scenario["assertions"]:
+        if a["event_id"] == event["event_id"]:
+            grouped.setdefault(a["checkpoint_id"], []).append(a)
     entries = []
-    for checkpoint_id, assertions in grouped.items():
-        definitions = [dict(assertion) for assertion in assertions]
+    for cid, assertions in grouped.items():
+        defs = [dict(a) for a in assertions]
         try:
-            evidence = await _assertion_evidence(
-                runtime,
-                scenario,
-                event,
-                capture,
-                checkpoint_id,
-                assertions,
-                bindings,
-            )
+            evidence = await _assertion_evidence(runtime, scenario, event, capture, cid, assertions, bindings)
         except AssertionInputError as error:
-            message = str(error)
-            binding_failure = "proposal_ref" in message or "绑定" in message
-            entries.append(AssertionCheckpointEvidence(
-                checkpoint_id=checkpoint_id,
-                event_id=event["event_id"],
-                assertions=definitions,
-                binding_error=message if binding_failure else None,
-                runner_error=None if binding_failure else message,
-            ))
+            msg = str(error)
+            is_binding = "proposal_ref" in msg or "绑定" in msg
+            entries.append(AssertionCheckpointEvidence(checkpoint_id=cid, event_id=event["event_id"], assertions=defs, binding_error=msg if is_binding else None, runner_error=None if is_binding else msg))
         except ContextMappingError as error:
-            entries.append(AssertionCheckpointEvidence(
-                checkpoint_id=checkpoint_id,
-                event_id=event["event_id"],
-                assertions=definitions,
-                runner_error=str(error),
-            ))
+            entries.append(AssertionCheckpointEvidence(checkpoint_id=cid, event_id=event["event_id"], assertions=defs, runner_error=str(error)))
         else:
-            entries.append(AssertionCheckpointEvidence(
-                checkpoint_id=checkpoint_id,
-                event_id=event["event_id"],
-                assertions=definitions,
-                evidence=evidence,
-            ))
+            entries.append(AssertionCheckpointEvidence(checkpoint_id=cid, event_id=event["event_id"], assertions=defs, evidence=evidence))
     return entries
 
-
-def _evaluate_assertion_entry(
-    entry: AssertionCheckpointEvidence,
-) -> AssertionCheckpointArtifact:
+def _evaluate_assertion_entry(entry: AssertionCheckpointEvidence) -> AssertionCheckpointArtifact:
     if entry.binding_error is not None:
-        return AssertionCheckpointArtifact(
-            checkpoint_id=entry.checkpoint_id,
-            event_id=entry.event_id,
-            binding_error=entry.binding_error,
-        )
+        return AssertionCheckpointArtifact(checkpoint_id=entry.checkpoint_id, event_id=entry.event_id, binding_error=entry.binding_error)
     if entry.runner_error is not None:
-        return AssertionCheckpointArtifact(
-            checkpoint_id=entry.checkpoint_id,
-            event_id=entry.event_id,
-            runner_error=entry.runner_error,
-        )
+        return AssertionCheckpointArtifact(checkpoint_id=entry.checkpoint_id, event_id=entry.event_id, runner_error=entry.runner_error)
     if entry.evidence is None:
         raise ExecutionIdentityError("断言检查点缺少可评分证据")
     try:
         outcomes = evaluate_checkpoint(entry.assertions, entry.evidence)
     except AssertionInputError as error:
-        return _assertion_error_artifact(
-            entry.checkpoint_id, entry.event_id, error
-        )
-    return AssertionCheckpointArtifact(
-        checkpoint_id=entry.checkpoint_id,
-        event_id=entry.event_id,
-        outcomes=outcomes,
-    )
+        return _assertion_error_artifact(entry.checkpoint_id, entry.event_id, error)
+    return AssertionCheckpointArtifact(checkpoint_id=entry.checkpoint_id, event_id=entry.event_id, outcomes=outcomes)
 
-
-async def _evaluate_assertions(
-    runtime: RuntimeHandle,
-    dataset: EvaluationDataset,
-    scenario: dict,
-    event: dict,
-    capture: EventCapture,
-    bindings: dict[str, ProposalBinding],
-) -> list[AssertionCheckpointArtifact]:
-    entries = await _assertion_checkpoint_evidence(
-        runtime, dataset, scenario, event, capture, bindings
-    )
-    return [_evaluate_assertion_entry(entry) for entry in entries]
-
+async def _evaluate_assertions(runtime: RuntimeHandle, dataset: EvaluationDataset, scenario: dict, event: dict, capture: EventCapture, bindings: dict[str, ProposalBinding]) -> list[AssertionCheckpointArtifact]:
+    return [_evaluate_assertion_entry(e) for e in await _assertion_checkpoint_evidence(runtime, dataset, scenario, event, capture, bindings)]
 
 def generation_reference(scenario: dict, checkpoint_id: str) -> GenerationReference:
-    reference = next(
-        item
-        for item in scenario["reference"]
-        if item["checkpoint_id"] == checkpoint_id
-    )
-    rubric = next(
-        item
-        for item in scenario["rubric"]
-        if item["checkpoint_id"] == checkpoint_id
-    )
-    from evaluation.contracts import ReferenceFact
-
+    ref = next(i for i in scenario["reference"] if i["checkpoint_id"] == checkpoint_id)
+    rubric = next(i for i in scenario["rubric"] if i["checkpoint_id"] == checkpoint_id)
     return GenerationReference(
-        answer=reference["answer"],
-        facts=[
-            ReferenceFact(
-                fact_id=fact["fact_id"],
-                text=fact["text"],
-                source=fact["source"],
-                asset_id=fact["asset_id"],
-            )
-            for fact in reference["facts"]
-        ],
-        must_include=list(rubric["must_include"]),
-        allowed_variation=list(rubric["allowed_variation"]),
-        forbidden_claims=list(rubric["forbidden_claims"]),
+        answer=ref["answer"],
+        facts=[ReferenceFact(**{k: f[k] for k in ("fact_id", "text", "source", "asset_id")}) for f in ref["facts"]],
+        must_include=list(rubric["must_include"]), allowed_variation=list(rubric["allowed_variation"]), forbidden_claims=list(rubric["forbidden_claims"]),
     )
 
+def _current_input_text(items: Sequence[ContextItem], current_entry_ids: set[str]) -> str:
+    return "\n\n".join(i.content for i in items if i.source in {"user_message", "attachment"} and i.message_entry_id in current_entry_ids)
 
-def _current_input_text(
-    items: Sequence[ContextItem], current_entry_ids: set[str]
-) -> str:
-    # 当前输入取真实请求中绑定到本次运行用户节点的正文：纯附件回合的模型输入即附件投影。
-    return "\n\n".join(
-        item.content
-        for item in items
-        if item.source in {"user_message", "attachment"}
-        and item.message_entry_id in current_entry_ids
-    )
+def _frozen_generation_applicability(scenario: dict, checkpoint_id: str) -> list[MetricApplicability]:
+    return [
+        MetricApplicability(metric=r["metric"], applicable=r["applicable"], reason=r["reason"])
+        for r in scenario["metric_applicability"]
+        if r["checkpoint_id"] == checkpoint_id and r["metric"] in GENERATION_METRICS
+    ]
 
-
-async def _generation_checkpoint(
-    runtime: RuntimeHandle,
-    scenario: dict,
-    event: dict,
-    capture: EventCapture,
-    checkpoint_id: str,
-) -> tuple[GenerationCheckpoint, RequestBoundaryEvidence]:
+async def _generation_checkpoint(runtime: RuntimeHandle, scenario: dict, event: dict, capture: EventCapture, checkpoint_id: str) -> tuple[GenerationCheckpoint, RequestBoundaryEvidence]:
     if capture.answer_text is None:
-        raise ScenarioBlocked(
-            scenario["scenario_id"], event["event_id"], "回答文本缺失，禁止填占位答案"
-        )
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "回答文本缺失，禁止填占位答案")
     call = _answer_call(runtime, capture)
     request = runtime.call_recorder.requests[call.sequence]
     try:
         request_nodes = await _answer_nodes(runtime, capture)
-        current_ids = current_input_entry_ids(
-            request_nodes.nodes, capture.run_id, capture.request_entry_id
-        )
-        mapping = context_items_from_request(
-            request,
-            api=call.api,
-            session_id=capture.session_id,
-            current_entry_ids=current_ids,
-            nodes=request_nodes.nodes,
-            tool_nodes=request_nodes.tool_nodes,
-        )
+        current_ids = current_input_entry_ids(request_nodes.nodes, capture.run_id, capture.request_entry_id)
+        mapping = context_items_from_request(request, api=call.api, session_id=capture.session_id, current_entry_ids=current_ids, nodes=request_nodes.nodes, tool_nodes=request_nodes.tool_nodes)
     except ContextMappingError as error:
-        raise ScenarioBlocked(
-            scenario["scenario_id"], event["event_id"], str(error)
-        ) from error
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], str(error)) from error
     capture.tool_identity_map = dict(mapping.tool_identity_map)
-    seen = {
-        (gap.reason, gap.message_entry_id, gap.tool_call_id)
-        for gap in capture.context_gaps
-    }
+    seen = {(g.reason, g.message_entry_id, g.tool_call_id) for g in capture.context_gaps}
     for gap in mapping.gaps:
         key = (gap.reason, gap.message_entry_id, gap.tool_call_id)
         if key not in seen:
             capture.context_gaps.append(gap)
             seen.add(key)
     if mapping.ambiguous:
-        raise ContextAmbiguousError(
-            "模型上下文存在无法按真实节点身份绑定的正文: "
-            + "; ".join(gap.reason for gap in mapping.gaps if gap.ambiguous)
-        )
+        raise ContextAmbiguousError("模型上下文存在无法按真实节点身份绑定的正文: " + "; ".join(g.reason for g in mapping.gaps if g.ambiguous))
     current_text = _current_input_text(mapping.items, current_ids)
     frozen_text = (event["content"] or "").strip()
     if frozen_text and frozen_text not in current_text:
-        raise ScenarioBlocked(
-            scenario["scenario_id"], event["event_id"],
-            "真实请求的当前用户正文与冻结事件输入不一致",
-            details={"event_content_sha256": sha256_text(frozen_text),
-                     "current_input_sha256": sha256_text(current_text)},
-        )
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "真实请求的当前用户正文与冻结事件输入不一致", details={"event_content_sha256": sha256_text(frozen_text), "current_input_sha256": sha256_text(current_text)})
     if not current_text:
-        raise ScenarioBlocked(
-            scenario["scenario_id"], event["event_id"],
-            "真实请求未包含当前输入的用户正文，禁止填占位答案"
-        )
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "真实请求未包含当前输入的用户正文，禁止填占位答案")
     applicability = _frozen_generation_applicability(scenario, checkpoint_id)
-    reference = (
-        generation_reference(scenario, checkpoint_id)
-        if any(row.applicable for row in applicability)
-        else None
-    )
-    link = EvidenceLink(
-        run_id=scenario["_evaluation_run_id"],
-        scenario_id=scenario["scenario_id"],
-        event_id=event["event_id"],
-        checkpoint_id=checkpoint_id,
-    )
-    boundary = RequestBoundaryEvidence(
-        api=call.api,
-        session_id=capture.session_id,
-        run_id=capture.run_id,
-        request_entry_id=capture.request_entry_id,
-        nodes=request_nodes.nodes,
-        tool_nodes=request_nodes.tool_nodes,
-    )
+    reference = generation_reference(scenario, checkpoint_id) if any(r.applicable for r in applicability) else None
+    link = EvidenceLink(run_id=scenario["_evaluation_run_id"], scenario_id=scenario["scenario_id"], event_id=event["event_id"], checkpoint_id=checkpoint_id)
+    boundary = RequestBoundaryEvidence(api=call.api, session_id=capture.session_id, run_id=capture.run_id, request_entry_id=capture.request_entry_id, nodes=request_nodes.nodes, tool_nodes=request_nodes.tool_nodes)
     return GenerationCheckpoint(
         checkpoint=link,
-        user_input=UserInputEvidence(
-            message=current_text,
-            prior_messages=[
-                {"role": row["role"], "content": row["content"]}
-                for row in scenario["input"]["prior_messages"]
-            ],
-        ),
-        answer=AnswerEvidence(
-            visible_text=capture.answer_text,
-            structured_snapshot=capture.answer_structured,
-        ),
-        model_input=ModelInputContext(items=mapping.items),
-        reference=reference,
-        applicability=applicability,
+        user_input=UserInputEvidence(message=current_text, prior_messages=[{"role": r["role"], "content": r["content"]} for r in scenario["input"]["prior_messages"]]),
+        answer=AnswerEvidence(visible_text=capture.answer_text, structured_snapshot=capture.answer_structured),
+        model_input=ModelInputContext(items=mapping.items), reference=reference, applicability=applicability,
     ), boundary
 
-
-def _frozen_generation_applicability(
-    scenario: dict, checkpoint_id: str
-) -> list[MetricApplicability]:
-    return [
-        MetricApplicability(
-            metric=row["metric"],
-            applicable=row["applicable"],
-            reason=row["reason"],
-        )
-        for row in scenario["metric_applicability"]
-        if row["checkpoint_id"] == checkpoint_id
-        and row["metric"] in GENERATION_METRICS
-    ]
-
-
-async def _generation_checkpoint_evidence(
-    runtime: RuntimeHandle,
-    scenario: dict,
-    event: dict,
-    capture: EventCapture,
-) -> list[GenerationCheckpointEvidence]:
+async def _generation_checkpoint_evidence(runtime: RuntimeHandle, scenario: dict, event: dict, capture: EventCapture) -> list[GenerationCheckpointEvidence]:
     entries: list[GenerationCheckpointEvidence] = []
     covered: set[str] = set()
     for reference in scenario["reference"]:
         if reference["event_id"] != event["event_id"]:
             continue
-        checkpoint_id = reference["checkpoint_id"]
-        applicability = _frozen_generation_applicability(
-            scenario, checkpoint_id
-        )
+        cid = reference["checkpoint_id"]
+        applicability = _frozen_generation_applicability(scenario, cid)
         try:
-            checkpoint, boundary = await _generation_checkpoint(
-                runtime, scenario, event, capture, checkpoint_id
-            )
+            checkpoint, boundary = await _generation_checkpoint(runtime, scenario, event, capture, cid)
         except ContextAmbiguousError as error:
-            entries.append(GenerationCheckpointEvidence(
-                checkpoint_id=checkpoint_id,
-                event_id=event["event_id"],
-                applicability=applicability,
-                runner_error=sanitize_error_text(str(error)),
-            ))
+            entries.append(GenerationCheckpointEvidence(checkpoint_id=cid, event_id=event["event_id"], applicability=applicability, runner_error=sanitize_error_text(str(error))))
         else:
-            entries.append(GenerationCheckpointEvidence(
-                checkpoint_id=checkpoint_id,
-                event_id=event["event_id"],
-                applicability=applicability,
-                checkpoint=checkpoint,
-                request_boundary=boundary,
-            ))
-        covered.add(checkpoint_id)
+            entries.append(GenerationCheckpointEvidence(checkpoint_id=cid, event_id=event["event_id"], applicability=applicability, checkpoint=checkpoint, request_boundary=boundary))
+        covered.add(cid)
     for row in scenario["metric_applicability"]:
-        if row["event_id"] != event["event_id"]:
+        cid = row["checkpoint_id"]
+        if row["event_id"] != event["event_id"] or row["metric"] not in GENERATION_METRICS or cid in covered:
             continue
-        if row["metric"] not in GENERATION_METRICS:
-            continue
-        checkpoint_id = row["checkpoint_id"]
-        if checkpoint_id in covered:
-            continue
-        applicability = _frozen_generation_applicability(
-            scenario, checkpoint_id
-        )
+        applicability = _frozen_generation_applicability(scenario, cid)
         if len(applicability) != len(GENERATION_METRICS):
-            raise ScenarioBlocked(
-                scenario["scenario_id"],
-                event["event_id"],
-                f"检查点缺少生成指标适用性记录: {checkpoint_id}",
-            )
-        if any(item.applicable for item in applicability):
-            raise ScenarioBlocked(
-                scenario["scenario_id"],
-                event["event_id"],
-                f"检查点声明生成指标适用但缺少 reference: {checkpoint_id}",
-            )
-        entries.append(GenerationCheckpointEvidence(
-            checkpoint_id=checkpoint_id,
-            event_id=event["event_id"],
-            applicability=applicability,
-        ))
-        covered.add(checkpoint_id)
+            raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], f"检查点缺少生成指标适用性记录: {cid}")
+        if any(i.applicable for i in applicability):
+            raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], f"检查点声明生成指标适用但缺少 reference: {cid}")
+        entries.append(GenerationCheckpointEvidence(checkpoint_id=cid, event_id=event["event_id"], applicability=applicability))
+        covered.add(cid)
     return entries
 
-
-def _not_applicable_generation(
-    scenario: dict,
-    event: dict,
-    checkpoint_id: str,
-) -> GenerationCheckpointArtifact:
-    rows = [
-        row
-        for row in scenario["metric_applicability"]
-        if row["checkpoint_id"] == checkpoint_id
-        and row["metric"] in GENERATION_METRICS
-    ]
+def _not_applicable_generation(scenario: dict, event: dict, checkpoint_id: str) -> GenerationCheckpointArtifact:
+    rows = [r for r in scenario["metric_applicability"] if r["checkpoint_id"] == checkpoint_id and r["metric"] in GENERATION_METRICS]
     if not rows:
-        raise ScenarioBlocked(
-            scenario["scenario_id"],
-            event["event_id"],
-            f"检查点缺少生成指标适用性记录: {checkpoint_id}",
-        )
-    if any(row["applicable"] for row in rows):
-        raise ScenarioBlocked(
-            scenario["scenario_id"],
-            event["event_id"],
-            f"检查点声明生成指标适用但缺少 reference: {checkpoint_id}",
-        )
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], f"检查点缺少生成指标适用性记录: {checkpoint_id}")
+    if any(r["applicable"] for r in rows):
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], f"检查点声明生成指标适用但缺少 reference: {checkpoint_id}")
     for row in rows:
         if not row["reason"]:
-            raise ScenarioBlocked(
-                scenario["scenario_id"],
-                event["event_id"],
-                f"不适用指标缺少冻结原因: {checkpoint_id}/{row['metric']}",
-            )
-    link = EvidenceLink(
-        run_id=scenario["_evaluation_run_id"],
-        scenario_id=scenario["scenario_id"],
-        event_id=event["event_id"],
-        checkpoint_id=checkpoint_id,
-    )
+            raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], f"不适用指标缺少冻结原因: {checkpoint_id}/{row['metric']}")
+    link = EvidenceLink(run_id=scenario["_evaluation_run_id"], scenario_id=scenario["scenario_id"], event_id=event["event_id"], checkpoint_id=checkpoint_id)
     return GenerationCheckpointArtifact(
-        checkpoint_id=checkpoint_id,
-        event_id=event["event_id"],
-        checkpoint=None,
-        result=CheckpointResult(
-            checkpoint=link,
-            outcomes=[
-                MetricOutcome(
-                    metric=row["metric"],
-                    status="not_applicable",
-                    reason=row["reason"],
-                )
-                for row in rows
-            ],
-        ),
+        checkpoint_id=checkpoint_id, event_id=event["event_id"], checkpoint=None,
+        result=CheckpointResult(checkpoint=link, outcomes=[MetricOutcome(metric=r["metric"], status="not_applicable", reason=r["reason"]) for r in rows]),
     )
 
+def _score_assertion_entries(execution: ScenarioExecution) -> list[AssertionCheckpointArtifact]:
+    return [_evaluate_assertion_entry(e) for e in execution.assertion_checkpoints]
 
-def _score_assertion_entries(
-    execution: ScenarioExecution,
-) -> list[AssertionCheckpointArtifact]:
-    return [
-        _evaluate_assertion_entry(entry)
-        for entry in execution.assertion_checkpoints
-    ]
-
-
-def _not_applicable_generation_artifact(
-    execution: ScenarioExecution,
-    entry: GenerationCheckpointEvidence,
-) -> GenerationCheckpointArtifact:
-    link = EvidenceLink(
-        run_id=execution.run_id,
-        scenario_id=execution.scenario_id,
-        event_id=entry.event_id,
-        checkpoint_id=entry.checkpoint_id,
-    )
+def _not_applicable_generation_artifact(execution: ScenarioExecution, entry: GenerationCheckpointEvidence) -> GenerationCheckpointArtifact:
+    link = EvidenceLink(run_id=execution.run_id, scenario_id=execution.scenario_id, event_id=entry.event_id, checkpoint_id=entry.checkpoint_id)
     return GenerationCheckpointArtifact(
-        checkpoint_id=entry.checkpoint_id,
-        event_id=entry.event_id,
-        checkpoint=None,
-        result=CheckpointResult(
-            checkpoint=link,
-            outcomes=[
-                MetricOutcome(
-                    metric=row.metric,
-                    status="not_applicable",
-                    reason=row.reason,
-                )
-                for row in entry.applicability
-            ],
-        ),
+        checkpoint_id=entry.checkpoint_id, event_id=entry.event_id, checkpoint=None,
+        result=CheckpointResult(checkpoint=link, outcomes=[MetricOutcome(metric=r.metric, status="not_applicable", reason=r.reason) for r in entry.applicability]),
     )
 
-
-async def _score_generation_entries(
-    execution: ScenarioExecution,
-    entries: Sequence[GenerationCheckpointEvidence],
-    judge: JudgeConfig | None,
-    timeout: float | None,
-) -> list[GenerationCheckpointArtifact]:
-    artifacts = []
+async def _score_generation_entries(execution: ScenarioExecution, entries: Sequence[GenerationCheckpointEvidence], judge: JudgeConfig | None, timeout: float | None) -> list[GenerationCheckpointArtifact]:
     if not entries:
-        return artifacts
-    applicable_entry = next(
-        (
-            entry
-            for entry in entries
-            if entry.checkpoint is not None
-            and entry.runner_error is None
-            and any(row.applicable for row in entry.applicability)
-        ),
-        None,
-    )
+        return []
+    applicable_entry = next((e for e in entries if e.checkpoint is not None and e.runner_error is None and any(r.applicable for r in e.applicability)), None)
     if applicable_entry is not None and judge is None:
-        raise ScenarioModelUnavailable(
-            execution.scenario_id,
-            applicable_entry.event_id,
-            "生成指标适用但缺少裁判配置",
-        )
+        raise ScenarioModelUnavailable(execution.scenario_id, applicable_entry.event_id, "生成指标适用但缺少裁判配置")
     groups: dict[str, list[GenerationCheckpointEvidence]] = {}
     for entry in entries:
         groups.setdefault(entry.event_id, []).append(entry)
+    artifacts = []
     for group in groups.values():
-        artifacts.extend(
-            await _score_generation_group(execution, group, judge, timeout)
-        )
+        artifacts.extend(await _score_generation_group(execution, group, judge, timeout))
     return artifacts
 
-
-async def _score_generation_group(
-    execution: ScenarioExecution,
-    entries: Sequence[GenerationCheckpointEvidence],
-    judge: JudgeConfig | None,
-    timeout: float | None,
-) -> list[GenerationCheckpointArtifact]:
+async def _score_generation_group(execution: ScenarioExecution, entries: Sequence[GenerationCheckpointEvidence], judge: JudgeConfig | None, timeout: float | None) -> list[GenerationCheckpointArtifact]:
     artifacts = []
     async with GenerationScoringSession(judge, timeout=timeout) as session:
         for entry in entries:
             if entry.runner_error is not None:
-                artifacts.append(GenerationCheckpointArtifact(
-                    checkpoint_id=entry.checkpoint_id,
-                    event_id=entry.event_id,
-                    runner_error=entry.runner_error,
-                ))
+                artifacts.append(GenerationCheckpointArtifact(checkpoint_id=entry.checkpoint_id, event_id=entry.event_id, runner_error=entry.runner_error))
                 continue
             if entry.checkpoint is None:
-                artifacts.append(
-                    _not_applicable_generation_artifact(execution, entry)
-                )
+                artifacts.append(_not_applicable_generation_artifact(execution, entry))
                 continue
             checkpoint = entry.checkpoint
-            outcome_start = len(session.outcomes)
-            evidence_start = len(session.evidence)
+            outcome_start, evidence_start = len(session.outcomes), len(session.evidence)
             try:
                 result = await session.score(checkpoint)
-                evidence = list(session.evidence[evidence_start:])
-                attempts = _attempt_snapshots(session, checkpoint)
                 artifacts.append(GenerationCheckpointArtifact(
-                    checkpoint_id=entry.checkpoint_id,
-                    event_id=entry.event_id,
-                    checkpoint=checkpoint,
-                    result=result,
-                    evidence=evidence,
-                    attempts=attempts,
-                    request_boundary=entry.request_boundary,
+                    checkpoint_id=entry.checkpoint_id, event_id=entry.event_id, checkpoint=checkpoint, result=result,
+                    evidence=list(session.evidence[evidence_start:]), attempts=_attempt_snapshots(session, checkpoint), request_boundary=entry.request_boundary,
                 ))
             except Exception as error:
-                by_metric = {
-                    row.metric: row
-                    for row in session.outcomes[outcome_start:]
-                }
+                by_metric = {r.metric: r for r in session.outcomes[outcome_start:]}
                 attempt = session.current_attempt
-                failed_metric = (
-                    None
-                    if attempt is None
-                    or attempt.checkpoint.checkpoint != checkpoint.checkpoint
-                    else attempt.plan.metric
-                )
+                failed_metric = None if attempt is None or attempt.checkpoint.checkpoint != checkpoint.checkpoint else attempt.plan.metric
                 if failed_metric is None:
-                    failed_metric = next(
-                        (
-                            row.metric
-                            for row in entry.applicability
-                            if row.applicable and row.metric not in by_metric
-                        ),
-                        None,
-                    )
+                    failed_metric = next((r.metric for r in entry.applicability if r.applicable and r.metric not in by_metric), None)
                 if failed_metric is not None:
-                    by_metric[failed_metric] = failed_outcome(
-                        failed_metric, error
-                    )
+                    by_metric[failed_metric] = failed_outcome(failed_metric, error)
                 incomplete = []
                 for row in entry.applicability:
                     if row.metric in by_metric:
                         continue
                     if row.applicable:
                         incomplete.append(row.metric)
-                        by_metric[row.metric] = MetricOutcome(
-                            metric=row.metric,
-                            status="applicable",
-                        )
+                        by_metric[row.metric] = MetricOutcome(metric=row.metric, status="applicable")
                     else:
-                        by_metric[row.metric] = MetricOutcome(
-                            metric=row.metric,
-                            status="not_applicable",
-                            reason=row.reason,
-                        )
-                produced = sorted(
-                    by_metric.values(),
-                    key=lambda row: (
-                        "faithfulness",
-                        "factual_correctness",
-                    ).index(row.metric),
-                )
+                        by_metric[row.metric] = MetricOutcome(metric=row.metric, status="not_applicable", reason=row.reason)
+                produced = sorted(by_metric.values(), key=lambda r: ("faithfulness", "factual_correctness").index(r.metric))
                 artifacts.append(GenerationCheckpointArtifact(
-                    checkpoint_id=entry.checkpoint_id,
-                    event_id=entry.event_id,
-                    checkpoint=checkpoint,
-                    result=CheckpointResult(
-                        checkpoint=checkpoint.checkpoint,
-                        outcomes=produced,
-                    ),
-                    evidence=list(session.evidence[evidence_start:]),
-                    attempts=_attempt_snapshots(session, checkpoint),
-                    request_boundary=entry.request_boundary,
-                    runner_error=f"{type(error).__name__}: {error}",
-                    incomplete_metrics=incomplete,
+                    checkpoint_id=entry.checkpoint_id, event_id=entry.event_id, checkpoint=checkpoint,
+                    result=CheckpointResult(checkpoint=checkpoint.checkpoint, outcomes=produced),
+                    evidence=list(session.evidence[evidence_start:]), attempts=_attempt_snapshots(session, checkpoint),
+                    request_boundary=entry.request_boundary, runner_error=f"{type(error).__name__}: {error}", incomplete_metrics=incomplete,
                 ))
     return artifacts
 
-
-async def score_execution(
-    execution: ScenarioExecution,
-    *,
-    judge: JudgeConfig | None = None,
-    judge_timeout: float | None = DEFAULT_JUDGE_TIMEOUT,
-) -> ScenarioArtifact:
+async def score_execution(execution: ScenarioExecution, *, judge: JudgeConfig | None = None, judge_timeout: float | None = DEFAULT_JUDGE_TIMEOUT) -> ScenarioArtifact:
     verify_execution_identity(execution)
-    assertions = _score_assertion_entries(execution)
-    generation = await _score_generation_entries(
-        execution,
-        execution.generation_checkpoints,
-        judge,
-        judge_timeout,
-    )
     return ScenarioArtifact(
-        run_id=execution.run_id,
-        scenario_id=execution.scenario_id,
-        session_ids=list(execution.session_ids),
-        events=list(execution.events),
-        assertions=assertions,
-        generation=generation,
-        retrieval=list(execution.retrieval),
-        proposal_bindings=dict(execution.proposal_bindings),
-        generation_metrics=dict(execution.generation_metrics),
-        cancel_evidence=list(execution.cancel_evidence),
+        run_id=execution.run_id, scenario_id=execution.scenario_id,
+        session_ids=list(execution.session_ids), events=list(execution.events),
+        assertions=_score_assertion_entries(execution),
+        generation=await _score_generation_entries(execution, execution.generation_checkpoints, judge, judge_timeout),
+        retrieval=list(execution.retrieval), proposal_bindings=dict(execution.proposal_bindings),
+        generation_metrics=dict(execution.generation_metrics), cancel_evidence=list(execution.cancel_evidence),
         context_gaps=list(execution.context_gaps),
         blocked=execution.error if execution.status == "blocked" else None,
         runner_error=execution.error if execution.status == "failed" else None,
     )
-
 
 def scoring_protocol(scoring_mode: ScoringMode) -> str:
     try:
@@ -2903,602 +1589,243 @@ def scoring_protocol(scoring_mode: ScoringMode) -> str:
     except KeyError as error:
         raise ScenarioError(f"未知 scoring_mode: {scoring_mode!r}") from error
 
-
-def _external_readiness(
-    execution: ScenarioExecution,
-) -> list[ExternalScoringReadiness]:
-    entries = {
-        entry.checkpoint_id: entry
-        for entry in execution.generation_checkpoints
-    }
-    planned_ids = sorted(
-        set(execution.generation_metrics)
-        | {entry.checkpoint_id for entry in execution.generation_checkpoints}
-    )
-    readiness: list[ExternalScoringReadiness] = []
-    for checkpoint_id in planned_ids:
-        entry = entries.get(checkpoint_id)
+def _external_readiness(execution: ScenarioExecution) -> list[ExternalScoringReadiness]:
+    entries = {e.checkpoint_id: e for e in execution.generation_checkpoints}
+    readiness = []
+    for cid in sorted(set(execution.generation_metrics) | set(entries)):
+        entry = entries.get(cid)
         if entry is None:
-            readiness.append(ExternalScoringReadiness(
-                checkpoint_id=checkpoint_id,
-                status="missing",
-                missing=["generation_checkpoint"],
-            ))
-            continue
-        if entry.runner_error is not None:
-            readiness.append(ExternalScoringReadiness(
-                checkpoint_id=checkpoint_id,
-                event_id=entry.event_id,
-                status="missing",
-                error=entry.runner_error,
-                missing=["generation_runner_error"],
-            ))
-            continue
-        if entry.checkpoint is None:
-            readiness.append(ExternalScoringReadiness(
-                checkpoint_id=checkpoint_id,
-                event_id=entry.event_id,
-                status="no_generation_evidence",
-            ))
-            continue
-        missing = []
-        if entry.request_boundary is None:
-            missing.append("request_boundary")
-        if not entry.checkpoint.answer.visible_text.strip():
-            missing.append("answer")
-        readiness.append(
-            ExternalScoringReadiness(
-                checkpoint_id=checkpoint_id,
-                event_id=entry.event_id,
-                status="missing" if missing else "ready",
-                missing=missing,
-            )
-        )
+            readiness.append(ExternalScoringReadiness(checkpoint_id=cid, status="missing", missing=["generation_checkpoint"]))
+        elif entry.runner_error is not None:
+            readiness.append(ExternalScoringReadiness(checkpoint_id=cid, event_id=entry.event_id, status="missing", error=entry.runner_error, missing=["generation_runner_error"]))
+        elif entry.checkpoint is None:
+            readiness.append(ExternalScoringReadiness(checkpoint_id=cid, event_id=entry.event_id, status="no_generation_evidence"))
+        else:
+            missing = (["request_boundary"] if entry.request_boundary is None else []) + ([] if entry.checkpoint.answer.visible_text.strip() else ["answer"])
+            readiness.append(ExternalScoringReadiness(checkpoint_id=cid, event_id=entry.event_id, status="missing" if missing else "ready", missing=missing))
     return readiness
 
-
-def assertion_statistics(
-    assertions: Sequence[AssertionCheckpointArtifact],
-) -> dict[str, int]:
-    outcomes = [
-        outcome for checkpoint in assertions for outcome in checkpoint.outcomes
-    ]
+def assertion_statistics(assertions: Sequence[AssertionCheckpointArtifact]) -> dict[str, int]:
+    outcomes = [o for c in assertions for o in c.outcomes]
     return {
-        "passed": sum(1 for outcome in outcomes if outcome.passed),
-        "failed": sum(1 for outcome in outcomes if not outcome.passed),
-        "binding_errors": sum(
-            1 for checkpoint in assertions if checkpoint.binding_error is not None
-        ),
-        "runner_errors": sum(
-            1 for checkpoint in assertions if checkpoint.runner_error is not None
-        ),
+        "passed": sum(1 for o in outcomes if o.passed),
+        "failed": sum(1 for o in outcomes if not o.passed),
+        "binding_errors": sum(1 for c in assertions if c.binding_error is not None),
+        "runner_errors": sum(1 for c in assertions if c.runner_error is not None),
     }
 
-
-def _external_assertion_status(
-    assertions: Sequence[AssertionCheckpointArtifact],
-    missing_checkpoint_ids: Sequence[str],
-) -> str:
+def _external_assertion_status(assertions: Sequence[AssertionCheckpointArtifact], missing_checkpoint_ids: Sequence[str]) -> str:
     counts = assertion_statistics(assertions)
-    if counts["runner_errors"]:
-        return "runner_error"
-    if counts["binding_errors"]:
-        return "binding_error"
-    if counts["failed"]:
-        return "failed"
-    if missing_checkpoint_ids:
-        return "incomplete"
-    return "passed"
+    for key, status in (("runner_errors", "runner_error"), ("binding_errors", "binding_error"), ("failed", "failed")):
+        if counts[key]:
+            return status
+    return "incomplete" if missing_checkpoint_ids else "passed"
 
-
-def _external_incomplete_items(
-    assertions: Sequence[AssertionCheckpointArtifact],
-    readiness: Sequence[ExternalScoringReadiness],
-    assertion_gaps: Sequence[tuple[str, str, str]],
-) -> list[str]:
-    items: list[str] = []
-    for checkpoint in assertions:
-        if checkpoint.binding_error is not None:
-            items.append(f"{checkpoint.event_id}/{checkpoint.checkpoint_id}:binding_error")
-        if checkpoint.runner_error is not None:
-            items.append(f"{checkpoint.event_id}/{checkpoint.checkpoint_id}:runner_error")
-        for index, outcome in enumerate(checkpoint.outcomes):
-            if not outcome.passed:
-                items.append(
-                    f"{checkpoint.event_id}/{checkpoint.checkpoint_id}"
-                    f":assertion_failed:{outcome.kind}:{index}"
-                )
-    for event_id, checkpoint_id, reason in assertion_gaps:
-        items.append(f"{event_id}/{checkpoint_id}:{reason}")
-    for entry in readiness:
-        if entry.status != "missing":
-            continue
-        detail = ",".join(entry.missing)
-        suffix = f":{detail}" if detail else ""
-        items.append(
-            f"{entry.checkpoint_id}:generation_evidence_missing{suffix}"
-        )
+def _external_incomplete_items(assertions: Sequence[AssertionCheckpointArtifact], readiness: Sequence[ExternalScoringReadiness], assertion_gaps: Sequence[tuple[str, str, str]]) -> list[str]:
+    items = []
+    for c in assertions:
+        if c.binding_error is not None:
+            items.append(f"{c.event_id}/{c.checkpoint_id}:binding_error")
+        if c.runner_error is not None:
+            items.append(f"{c.event_id}/{c.checkpoint_id}:runner_error")
+        items.extend(f"{c.event_id}/{c.checkpoint_id}:assertion_failed:{o.kind}:{i}" for i, o in enumerate(c.outcomes) if not o.passed)
+    items.extend(f"{eid}/{cid}:{reason}" for eid, cid, reason in assertion_gaps)
+    for e in readiness:
+        if e.status == "missing":
+            suffix = f":{','.join(e.missing)}" if e.missing else ""
+            items.append(f"{e.checkpoint_id}:generation_evidence_missing{suffix}")
     return items
 
-
-def expected_assertion_definitions(
-    assertions: Sequence[dict[str, Any]],
-) -> dict[tuple[str, str], tuple[str, ...]]:
+def expected_assertion_definitions(assertions: Sequence[dict[str, Any]]) -> dict[tuple[str, str], tuple[str, ...]]:
     grouped: dict[tuple[str, str], list[str]] = {}
     for row in assertions:
-        parsed = parse_assertion(row)
-        grouped.setdefault(
-            (parsed.event_id, parsed.checkpoint_id), []
-        ).append(parsed.kind)
-    return {key: tuple(sorted(kinds)) for key, kinds in grouped.items()}
+        p = parse_assertion(row)
+        grouped.setdefault((p.event_id, p.checkpoint_id), []).append(p.kind)
+    return {k: tuple(sorted(v)) for k, v in grouped.items()}
 
-
-def score_execution_external(
-    execution: ScenarioExecution,
-    assertions: Sequence[dict[str, Any]],
-) -> ExternalScenarioScoring:
-    # 外部模式只读取封存执行并运行确定性断言；不创建评分会话、不调用任何裁判。
+def score_execution_external(execution: ScenarioExecution, assertions: Sequence[dict[str, Any]]) -> ExternalScenarioScoring:
     verify_execution_identity(execution)
-    expected_assertions = expected_assertion_definitions(assertions)
-    planned_checkpoints = set(execution.expected_checkpoint_ids)
-    unknown = {
-        checkpoint_id
-        for _, checkpoint_id in expected_assertions
-        if checkpoint_id not in planned_checkpoints
-    }
+    expected = expected_assertion_definitions(assertions)
+    unknown = {cid for _, cid in expected if cid not in set(execution.expected_checkpoint_ids)}
     if unknown:
-        raise ExecutionIdentityError(
-            f"冻结断言不在执行检查点计划中: {sorted(unknown)}"
-        )
-    observed_assertions = {
-        (entry.event_id, entry.checkpoint_id): tuple(
-            sorted(parse_assertion(row).kind for row in entry.assertions)
-        )
-        for entry in execution.assertion_checkpoints
-    }
-    assertion_gaps: list[tuple[str, str, str]] = []
-    for (event_id, checkpoint_id), kinds in expected_assertions.items():
-        observed = observed_assertions.get((event_id, checkpoint_id))
-        if observed is None:
-            assertion_gaps.append((event_id, checkpoint_id, "assertion_missing"))
-        elif observed != kinds:
-            assertion_gaps.append(
-                (event_id, checkpoint_id, "assertion_definition_mismatch")
-            )
-    assertion_gaps.sort()
-    missing_assertion_ids = sorted(
-        {checkpoint_id for _, checkpoint_id, _ in assertion_gaps}
+        raise ExecutionIdentityError(f"冻结断言不在执行检查点计划中: {sorted(unknown)}")
+    observed = {(e.event_id, e.checkpoint_id): tuple(sorted(parse_assertion(r).kind for r in e.assertions)) for e in execution.assertion_checkpoints}
+    gaps = sorted(
+        (eid, cid, "assertion_missing" if (eid, cid) not in observed else "assertion_definition_mismatch")
+        for (eid, cid), kinds in expected.items() if observed.get((eid, cid)) != kinds
     )
+    missing_ids = sorted({cid for _, cid, _ in gaps})
     artifacts = _score_assertion_entries(execution)
     readiness = _external_readiness(execution)
     return ExternalScenarioScoring(
-        run_id=execution.run_id,
-        scenario_id=execution.scenario_id,
-        execution_sha256=execution.execution_sha256,
+        run_id=execution.run_id, scenario_id=execution.scenario_id, execution_sha256=execution.execution_sha256,
         execution_status=execution.status,
         blocked=execution.error if execution.status == "blocked" else None,
         runner_error=execution.error if execution.status == "failed" else None,
-        assertion_status=_external_assertion_status(
-            artifacts, missing_assertion_ids
-        ),
-        generation_scoring_status=(
-            "incomplete"
-            if any(item.status == "missing" for item in readiness)
-            else "pending_external"
-        ),
-        expected_event_ids=list(execution.expected_event_ids),
-        observed_event_ids=[event.event_id for event in execution.events],
-        expected_checkpoint_ids=list(execution.expected_checkpoint_ids),
-        missing_assertion_checkpoint_ids=missing_assertion_ids,
-        assertions=artifacts,
-        generation=readiness,
-        incomplete=_external_incomplete_items(
-            artifacts, readiness, assertion_gaps
-        ),
-        context_gaps=[gap.reason for gap in execution.context_gaps],
+        assertion_status=_external_assertion_status(artifacts, missing_ids),
+        generation_scoring_status="incomplete" if any(i.status == "missing" for i in readiness) else "pending_external",
+        expected_event_ids=list(execution.expected_event_ids), observed_event_ids=[e.event_id for e in execution.events],
+        expected_checkpoint_ids=list(execution.expected_checkpoint_ids), missing_assertion_checkpoint_ids=missing_ids,
+        assertions=artifacts, generation=readiness, incomplete=_external_incomplete_items(artifacts, readiness, gaps),
+        context_gaps=[g.reason for g in execution.context_gaps],
     )
 
-
-def write_external_scoring_result(
-    execution: ScenarioExecution,
-    record: ExternalScenarioScoring,
-    *,
-    path: Path,
-) -> None:
+def write_external_scoring_result(execution: ScenarioExecution, record: ExternalScenarioScoring, *, path: Path) -> None:
     verify_execution_identity(execution)
-    if (
-        record.run_id != execution.run_id
-        or record.scenario_id != execution.scenario_id
-        or record.execution_sha256 != execution.execution_sha256
-    ):
+    if (record.run_id, record.scenario_id, record.execution_sha256) != (execution.run_id, execution.scenario_id, execution.execution_sha256):
         raise ExecutionIdentityError("外部评分结果身份与执行结果不一致")
     path = Path(path)
     if path.exists():
         raise ScoringResultExists(f"外部评分产物已存在，拒绝覆盖: {path}")
     _write_json(path, record.model_dump(mode="json"))
 
-
-def load_external_scoring(
-    path: Path,
-    *,
-    expected_execution_sha256: str | None = None,
-) -> ExternalScenarioScoring:
+def load_external_scoring(path: Path, *, expected_execution_sha256: str | None = None) -> ExternalScenarioScoring:
     path = Path(path)
     if path.is_dir():
         path = path / EXTERNAL_SCORING_FILENAME
-    record = ExternalScenarioScoring.model_validate_json(
-        path.read_text(encoding="utf-8")
-    )
-    if (
-        expected_execution_sha256 is not None
-        and record.execution_sha256 != expected_execution_sha256
-    ):
+    record = ExternalScenarioScoring.model_validate_json(path.read_text(encoding="utf-8"))
+    if expected_execution_sha256 is not None and record.execution_sha256 != expected_execution_sha256:
         raise ExecutionIdentityError("外部评分结果与执行摘要不一致")
     return record
-
 
 def _attempt_snapshots(session, checkpoint) -> list[ScoringAttemptSnapshot]:
     snapshots = []
     for attempt in session.attempts:
-        if attempt.checkpoint.checkpoint != checkpoint.checkpoint:
-            continue
-        try:
-            snapshots.append(attempt.snapshot())
-        except Exception:
-            continue
+        if attempt.checkpoint.checkpoint == checkpoint.checkpoint:
+            try:
+                snapshots.append(attempt.snapshot())
+            except Exception:
+                continue
     return snapshots
-
 
 def _judge_config() -> tuple[JudgeConfig, float]:
     return JudgeConfig.from_model_config(load_model_config()), DEFAULT_JUDGE_TIMEOUT
 
-
 async def _run_confirm_event(
-    runtime: RuntimeHandle,
-    scenario: dict,
-    event: dict,
-    session_id: str,
-    session_ids: Sequence[str],
-    bindings: dict[str, ProposalBinding],
-    operation_by_ref: dict[str, str],
-    repeated: set[str],
-    now: int,
+    runtime: RuntimeHandle, scenario: dict, event: dict, session_id: str, session_ids: Sequence[str],
+    bindings: dict[str, ProposalBinding], operation_by_ref: dict[str, str], repeated: set[str], now: int,
     model: ModelConfig | None = None,
 ) -> EventCapture:
     before = await runtime.projection(session_ids)
-    target = event["target"]
-    reference = target["proposal_ref"]
+    ref = event["target"]["proposal_ref"]
     try:
-        binding = _binding_for(bindings, reference)
+        binding = _binding_for(bindings, ref)
     except AssertionInputError as error:
-        raise ScenarioBlocked(
-            scenario["scenario_id"], event["event_id"], str(error)
-        ) from error
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], str(error)) from error
     if binding.display_entry_id is None:
-        raise ScenarioBlocked(
-            scenario["scenario_id"],
-            event["event_id"],
-            f"确认目标缺少展示绑定: {reference}",
-        )
-    operation_id = str(
-        uuid5(
-            uuid.NAMESPACE_URL,
-            f"fit-agent:evaluation:{scenario['_evaluation_run_id']}:"
-            f"{scenario['scenario_id']}:confirm:{reference}",
-        )
-    )
-    reused = reference in repeated
-    repeated.add(reference)
-    request = SaveConfirmationRequest(
-        operation_id=operation_id,
-        business_kind=binding.business_kind,
-        proposal_id=binding.proposal_id,
-        display_entry_id=binding.display_entry_id,
-    )
-    secrets = ()
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], f"确认目标缺少展示绑定: {ref}")
+    op_id = str(uuid5(uuid.NAMESPACE_URL, f"fit-agent:evaluation:{scenario['_evaluation_run_id']}:{scenario['scenario_id']}:confirm:{ref}"))
+    reused = ref in repeated
+    repeated.add(ref)
+    req = SaveConfirmationRequest(operation_id=op_id, business_kind=binding.business_kind, proposal_id=binding.proposal_id, display_entry_id=binding.display_entry_id)
     try:
         secrets = _active_secrets(model if model is not None else load_model_config())
     except Exception:
         secrets = ()
-    operation = await runtime.confirmations.confirm(
-        session_id,
-        request,
-        trace_store=None,
-        contains=CredentialFilter(secrets).contains,
-        now=now,
-    )
-    operation_by_ref[reference] = operation.operation_id
-    after = await runtime.projection(session_ids)
+    op = await runtime.confirmations.confirm(session_id, req, trace_store=None, contains=CredentialFilter(secrets).contains, now=now)
+    operation_by_ref[ref] = op.operation_id
     return EventCapture(
-        run_id=operation.confirmation_entry_id,
-        scenario_id=scenario["scenario_id"],
-        event_id=event["event_id"],
-        event_type="confirm",
-        source_event_id=event["source_event_id"],
-        session_id=session_id,
-        operation_id=operation_id,
-        request_entry_id=operation.confirmation_entry_id,
-        terminal_status=operation.status,
-        terminal_event=None,
-        before=before,
-        after=after,
-        operation_id_reused=reused,
-        error=None
-        if operation.status != "failed"
-        else None
-        if operation.error is None
-        else operation.error.model_dump_json(),
+        run_id=op.confirmation_entry_id, scenario_id=scenario["scenario_id"], event_id=event["event_id"],
+        event_type="confirm", source_event_id=event["source_event_id"], session_id=session_id,
+        operation_id=op_id, request_entry_id=op.confirmation_entry_id, terminal_status=op.status, terminal_event=None,
+        before=before, after=await runtime.projection(session_ids), operation_id_reused=reused,
+        error=None if op.status != "failed" or op.error is None else op.error.model_dump_json(),
     )
 
+def _proposal_status(projection: BusinessProjection, business_kind: str, proposal_id: str) -> str | None:
+    return next((p.status for p in projection.proposals if p.business_kind == business_kind and p.proposal_id == proposal_id), None)
 
-def _proposal_status(
-    projection: BusinessProjection, business_kind: str, proposal_id: str
-) -> str | None:
-    for proposal in projection.proposals:
-        if (
-            proposal.business_kind == business_kind
-            and proposal.proposal_id == proposal_id
-        ):
-            return proposal.status
-    return None
-
-
-def _cancel_driving_capture(
-    captures: Sequence[EventCapture], evidence: CancelEvidence
-) -> EventCapture | None:
-    # 驱动事件按（会话, 运行）复合身份匹配：同名调用 ID 属于其它会话或运行时不得关联。
-    same_identity = [
-        capture
-        for capture in captures
-        if capture.session_id == evidence.session_id
-        and capture.run_id == evidence.run_id
-    ]
-    for capture in same_identity:
-        if any(
-            call.tool_call_id == evidence.tool_call_id for call in capture.tool_calls
-        ):
-            return capture
-    for capture in same_identity:
-        if capture.request_entry_id == evidence.request_entry_id:
-            return capture
-    return None
-
+def _cancel_driving_capture(captures: Sequence[EventCapture], evidence: CancelEvidence) -> EventCapture | None:
+    same = [c for c in captures if c.session_id == evidence.session_id and c.run_id == evidence.run_id]
+    return (
+        next((c for c in same if any(call.tool_call_id == evidence.tool_call_id for call in c.tool_calls)), None)
+        or next((c for c in same if c.request_entry_id == evidence.request_entry_id), None)
+    )
 
 async def _run_cancel_event(
-    runtime: RuntimeHandle,
-    scenario: dict,
-    event: dict,
-    session_id: str,
-    session_ids: Sequence[str],
-    bindings: dict[str, ProposalBinding],
-    captures: Sequence[EventCapture],
+    runtime: RuntimeHandle, scenario: dict, event: dict, session_id: str, session_ids: Sequence[str],
+    bindings: dict[str, ProposalBinding], captures: Sequence[EventCapture],
 ) -> EventCapture:
     before = await runtime.projection(session_ids)
-    reference = event["target"]["proposal_ref"]
     try:
-        binding = _binding_for(bindings, reference)
+        binding = _binding_for(bindings, event["target"]["proposal_ref"])
     except AssertionInputError as error:
-        raise ScenarioBlocked(
-            scenario["scenario_id"], event["event_id"], str(error)
-        ) from error
-    evidence_items = await read_cancel_evidence(
-        runtime.service.queries, session_ids
-    )
-    matches = [
-        item
-        for item in evidence_items
-        if item.business_kind == binding.business_kind
-        and item.proposal_id == binding.proposal_id
-    ]
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], str(error)) from error
+    matches = [i for i in await read_cancel_evidence(runtime.service.queries, session_ids) if (i.business_kind, i.proposal_id) == (binding.business_kind, binding.proposal_id)]
     if not matches:
         raise ScenarioBlocked(
-            scenario["scenario_id"],
-            event["event_id"],
-            "冻结 cancel 事件缺少成功的 cancel_pending_proposal 工具结果；"
-            "单独 invalidated 状态只作为状态事实，不作为取消成功证据。",
-            details={"before_status": _proposal_status(
-                before, binding.business_kind, binding.proposal_id
-            )},
+            scenario["scenario_id"], event["event_id"],
+            "冻结 cancel 事件缺少成功的 cancel_pending_proposal 工具结果；单独 invalidated 状态只作为状态事实，不作为取消成功证据。",
+            details={"before_status": _proposal_status(before, binding.business_kind, binding.proposal_id)},
         )
     if len(matches) > 1:
-        raise ScenarioBlocked(
-            scenario["scenario_id"],
-            event["event_id"],
-            "同一提案存在多个成功取消工具结果，无法唯一绑定取消证据。",
-            details={"tool_call_ids": [item.tool_call_id for item in matches]},
-        )
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "同一提案存在多个成功取消工具结果，无法唯一绑定取消证据。", details={"tool_call_ids": [i.tool_call_id for i in matches]})
     evidence = matches[0]
     driving = _cancel_driving_capture(captures, evidence)
     if driving is None:
-        raise ScenarioBlocked(
-            scenario["scenario_id"],
-            event["event_id"],
-            "取消证据无法关联到真实消息事件。",
-            details=evidence.model_dump(mode="json"),
-        )
-    after = await runtime.projection(session_ids)
+        raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "取消证据无法关联到真实消息事件。", details=evidence.model_dump(mode="json"))
     return EventCapture(
-        run_id=evidence.run_id,
-        scenario_id=scenario["scenario_id"],
-        event_id=event["event_id"],
-        event_type="cancel",
-        source_event_id=event["source_event_id"],
-        session_id=evidence.session_id,
-        operation_id=None,
-        request_entry_id=evidence.request_entry_id,
-        terminal_status="completed",
-        terminal_event=None,
-        before=before,
-        after=after,
-        cancel_evidence=evidence,
-        driving_event_id=driving.event_id,
+        run_id=evidence.run_id, scenario_id=scenario["scenario_id"], event_id=event["event_id"],
+        event_type="cancel", source_event_id=event["source_event_id"], session_id=evidence.session_id,
+        operation_id=None, request_entry_id=evidence.request_entry_id, terminal_status="completed", terminal_event=None,
+        before=before, after=await runtime.projection(session_ids), cancel_evidence=evidence, driving_event_id=driving.event_id,
     )
 
-
-async def _run_session_switch(
-    runtime: RuntimeHandle, scenario: dict, event: dict, session_ids: list[str]
-) -> tuple[EventCapture, str]:
+async def _run_session_switch(runtime: RuntimeHandle, scenario: dict, event: dict, session_ids: list[str]) -> tuple[EventCapture, str]:
     before = await runtime.projection(session_ids)
     new_session_id = str(uuid4())
-    await runtime.service.create_session_result(
-        new_session_id,
-        f"{scenario['scenario_id']}-{event['event_id']}",
-        credentials=(),
-    )
+    await runtime.service.create_session_result(new_session_id, f"{scenario['scenario_id']}-{event['event_id']}", credentials=())
     session_ids.append(new_session_id)
-    after = await runtime.projection(session_ids)
-    capture = EventCapture(
-        run_id=new_session_id,
-        scenario_id=scenario["scenario_id"],
-        event_id=event["event_id"],
-        event_type="session_switch",
-        source_event_id=None,
-        session_id=new_session_id,
-        operation_id=None,
-        request_entry_id=None,
-        terminal_status="completed",
-        terminal_event=None,
-        before=before,
-        after=after,
-    )
-    return capture, new_session_id
+    return EventCapture(
+        run_id=new_session_id, scenario_id=scenario["scenario_id"], event_id=event["event_id"],
+        event_type="session_switch", source_event_id=None, session_id=new_session_id,
+        operation_id=None, request_entry_id=None, terminal_status="completed", terminal_event=None,
+        before=before, after=await runtime.projection(session_ids),
+    ), new_session_id
 
-
-async def _run_restart_event(
-    runtime: RuntimeHandle,
-    scenario: dict,
-    event: dict,
-    session_id: str,
-    session_ids: Sequence[str],
-) -> EventCapture:
+async def _run_restart_event(runtime: RuntimeHandle, scenario: dict, event: dict, session_id: str, session_ids: Sequence[str]) -> EventCapture:
     before = await runtime.projection(session_ids)
     await runtime.close()
     await runtime.open()
-    after = await runtime.projection(session_ids)
     return EventCapture(
-        run_id=str(uuid4()),
-        scenario_id=scenario["scenario_id"],
-        event_id=event["event_id"],
-        event_type="restart",
-        source_event_id=None,
-        session_id=session_id,
-        operation_id=None,
-        request_entry_id=None,
-        terminal_status="completed",
-        terminal_event=None,
-        before=before,
-        after=after,
+        run_id=str(uuid4()), scenario_id=scenario["scenario_id"], event_id=event["event_id"],
+        event_type="restart", source_event_id=None, session_id=session_id,
+        operation_id=None, request_entry_id=None, terminal_status="completed", terminal_event=None,
+        before=before, after=await runtime.projection(session_ids),
     )
 
+def _observed_checkpoints(assertions: Sequence[AssertionCheckpointArtifact], generation: Sequence[GenerationCheckpointArtifact]) -> int:
+    return len({(i.event_id, i.checkpoint_id) for i in assertions if i.outcomes} | {(i.event_id, i.checkpoint_id) for i in generation if i.result is not None})
 
-def _observed_checkpoints(
-    assertions: Sequence[AssertionCheckpointArtifact],
-    generation: Sequence[GenerationCheckpointArtifact],
-) -> int:
-    return len(
-        {
-            (item.event_id, item.checkpoint_id)
-            for item in assertions
-            if item.outcomes
-        }
-        | {
-            (item.event_id, item.checkpoint_id)
-            for item in generation
-            if item.result is not None
-        }
-    )
-
-
-async def _partial_artifact(
-    runtime: RuntimeHandle,
-    scenario: dict,
-    *,
-    run_id: str,
-    captures: Sequence[EventCapture],
-    assertions: Sequence[AssertionCheckpointArtifact],
-    generation: Sequence[GenerationCheckpointArtifact],
-    bindings: dict[str, ProposalBinding],
-    retrieval: Sequence[SearchStageRecord],
-    error: Exception,
-) -> ScenarioArtifact:
-    # 阻塞或失败场景保留已真实产出的事件、断言、评分与检索证据，供运行汇总按真实状态登记。
-    blocked = isinstance(error, ScenarioBlocked)
-    cancel_evidence: list[CancelEvidence] = []
-    if runtime.service is not None:
-        cancel_evidence = await read_cancel_evidence(
-            runtime.service.queries, scenario["_session_ids"]
-        )
-    return ScenarioArtifact(
-        run_id=run_id,
-        scenario_id=scenario["scenario_id"],
-        purpose="validation",
-        session_ids=list(scenario["_session_ids"]),
-        events=list(captures),
-        assertions=list(assertions),
-        generation=list(generation),
-        retrieval=list(retrieval),
-        proposal_bindings=dict(bindings),
-        generation_metrics=scenario_plan(scenario).generation_metrics,
-        cancel_evidence=cancel_evidence,
-        context_gaps=[gap for capture in captures for gap in capture.context_gaps],
-        blocked=sanitize_error_text(str(error)) if blocked else None,
-        runner_error=(
-            None
-            if blocked
-            else sanitize_error_text(f"{type(error).__name__}: {error}")
-        ),
-    )
-
-
-def _execution_checkpoint_count(
-    assertions: Sequence[AssertionCheckpointEvidence],
-    generation: Sequence[GenerationCheckpointEvidence],
-) -> int:
-    return len(
-        {
-            (entry.event_id, entry.checkpoint_id)
-            for entry in assertions
-            if entry.evidence is not None
-        }
-        | {
-            (entry.event_id, entry.checkpoint_id)
-            for entry in generation
-            if entry.checkpoint is not None
-        }
-    )
-
+def _execution_checkpoint_count(assertions: Sequence[AssertionCheckpointEvidence], generation: Sequence[GenerationCheckpointEvidence]) -> int:
+    return len({(e.event_id, e.checkpoint_id) for e in assertions if e.evidence is not None} | {(e.event_id, e.checkpoint_id) for e in generation if e.checkpoint is not None})
 
 def _external_observed_checkpoints(execution: ScenarioExecution) -> int:
-    # 外部模式把真实到达的检查点（含错误与无生成证据）计为已观测；缺失仍由 incomplete 报告。
-    return len(
-        {
-            (entry.event_id, entry.checkpoint_id)
-            for entry in execution.assertion_checkpoints
-        }
-        | {
-            (entry.event_id, entry.checkpoint_id)
-            for entry in execution.generation_checkpoints
-        }
+    return len({(e.event_id, e.checkpoint_id) for e in execution.assertion_checkpoints} | {(e.event_id, e.checkpoint_id) for e in execution.generation_checkpoints})
+
+async def _partial_artifact(
+    runtime: RuntimeHandle, scenario: dict, *, run_id: str, captures: Sequence[EventCapture],
+    assertions: Sequence[AssertionCheckpointArtifact], generation: Sequence[GenerationCheckpointArtifact],
+    bindings: dict[str, ProposalBinding], retrieval: Sequence[SearchStageRecord], error: Exception,
+) -> ScenarioArtifact:
+    blocked = isinstance(error, ScenarioBlocked)
+    cancel_evidence = await read_cancel_evidence(runtime.service.queries, scenario["_session_ids"]) if runtime.service is not None else []
+    return ScenarioArtifact(
+        run_id=run_id, scenario_id=scenario["scenario_id"], purpose="validation", session_ids=list(scenario["_session_ids"]),
+        events=list(captures), assertions=list(assertions), generation=list(generation), retrieval=list(retrieval),
+        proposal_bindings=dict(bindings), generation_metrics=scenario_plan(scenario).generation_metrics,
+        cancel_evidence=cancel_evidence, context_gaps=[g for c in captures for g in c.context_gaps],
+        blocked=sanitize_error_text(str(error)) if blocked else None,
+        runner_error=None if blocked else sanitize_error_text(f"{type(error).__name__}: {error}"),
     )
 
-
 def _require_execution_config(
-    scenario: dict,
-    *,
-    enable_model: bool,
-    judge: JudgeConfig | None,
-    judge_timeout: float | None,
-    scoring_mode: ScoringMode = "ragas",
-    model: ModelConfig | None = None,
+    scenario: dict, *, enable_model: bool, judge: JudgeConfig | None, judge_timeout: float | None,
+    scoring_mode: ScoringMode = "ragas", model: ModelConfig | None = None,
 ) -> None:
     if not enable_model:
-        raise ScenarioModelUnavailable(
-            scenario["scenario_id"], None, "未显式启用真实模型调用"
-        )
-    prior_messages = scenario["input"]["prior_messages"]
-    needs_model = any(
-        event["type"] == "message" for event in scenario["events"]
-    ) or any(row["role"] == "assistant" for row in prior_messages)
+        raise ScenarioModelUnavailable(scenario["scenario_id"], None, "未显式启用真实模型调用")
+    needs_model = any(e["type"] == "message" for e in scenario["events"]) or any(r["role"] == "assistant" for r in scenario["input"]["prior_messages"])
     model_available = True
     if needs_model and model is None:
         try:
@@ -3506,79 +1833,38 @@ def _require_execution_config(
         except ModelNotConfigured:
             model_available = False
     if scoring_mode == "external":
-        # 外部评分不依赖本地裁判配置，生成与检索配置仍按原规则校验。
         return
-    applicable = any(
-        row["applicable"]
-        for row in scenario["metric_applicability"]
-        if row["metric"] in GENERATION_METRICS
-    )
+    applicable = any(r["applicable"] for r in scenario["metric_applicability"] if r["metric"] in GENERATION_METRICS)
     if applicable and model_available:
         if judge is None:
-            raise ScenarioModelUnavailable(
-                scenario["scenario_id"], None, "生成指标适用但缺少裁判配置"
-            )
+            raise ScenarioModelUnavailable(scenario["scenario_id"], None, "生成指标适用但缺少裁判配置")
         validate_timeout(judge_timeout)
-
 
 def require_current_scenario_dataset(dataset: EvaluationDataset) -> None:
     if dataset.version != "rebuild-v6":
         raise DatasetError("当前业务场景执行要求 rebuild-v6")
 
-
 def require_frozen_scenario(dataset: EvaluationDataset, scenario: dict) -> None:
     require_current_scenario_dataset(dataset)
-    registered = next(
-        (item for item in dataset.scenarios if item["scenario_id"] == scenario["scenario_id"]),
-        None,
-    )
+    registered = next((i for i in dataset.scenarios if i["scenario_id"] == scenario["scenario_id"]), None)
     if registered is None or frozen_scenario_sha256(scenario) != frozen_scenario_sha256(registered):
         raise DatasetError("场景身份或内容与批准数据不一致")
     if scenario_digest(scenario, dataset.attachment_hashes(scenario)) != registered["review"]["content_sha256"]:
         raise DatasetError("场景或附件摘要与批准数据不一致")
 
-
-async def execute_scenario(
-    dataset: EvaluationDataset,
-    scenario: dict,
-    *,
-    run_id: str,
-    root: Path,
-    enable_model: bool,
-    model: ModelConfig | None = None,
-) -> ScenarioExecution:
+async def execute_scenario(dataset: EvaluationDataset, scenario: dict, *, run_id: str, root: Path, enable_model: bool, model: ModelConfig | None = None) -> ScenarioExecution:
     require_frozen_scenario(dataset, scenario)
-    return await _execute_scenario(
-        dataset, scenario, run_id=run_id, root=root, enable_model=enable_model, model=model
-    )
+    return await _execute_scenario(dataset, scenario, run_id=run_id, root=root, enable_model=enable_model, model=model)
 
-
-async def _execute_scenario(
-    dataset: EvaluationDataset,
-    scenario: dict,
-    *,
-    run_id: str,
-    root: Path,
-    enable_model: bool,
-    model: ModelConfig | None = None,
-) -> ScenarioExecution:
+async def _execute_scenario(dataset: EvaluationDataset, scenario: dict, *, run_id: str, root: Path, enable_model: bool, model: ModelConfig | None = None) -> ScenarioExecution:
     if not enable_model:
-        raise ScenarioModelUnavailable(
-            scenario["scenario_id"], None, "未显式启用真实模型调用"
-        )
+        raise ScenarioModelUnavailable(scenario["scenario_id"], None, "未显式启用真实模型调用")
     scenario_sha256 = frozen_scenario_sha256(scenario)
-    scenario = dict(scenario)
-    scenario["_evaluation_run_id"] = run_id
-    scenario["_session_ids"] = []
-    scenario["_captures"] = []
+    scenario = dict(scenario, _evaluation_run_id=run_id, _session_ids=[], _captures=[])
     plan = scenario_plan(scenario)
     scenario_root = root / scenario["scenario_id"]
     scenario_root.mkdir(parents=True, exist_ok=False)
-    runtime = RuntimeHandle(
-        root=scenario_root,
-        evaluation_run_id=run_id,
-        scenario_id=scenario["scenario_id"],
-    )
+    runtime = RuntimeHandle(root=scenario_root, evaluation_run_id=run_id, scenario_id=scenario["scenario_id"])
     initial_now = parse_timestamp(scenario["initial_state"]["now"])
     captures: list[EventCapture] = []
     assertion_entries: list[AssertionCheckpointEvidence] = []
@@ -3588,580 +1874,221 @@ async def _execute_scenario(
     initial_projection: BusinessProjection | None = None
     flushed_searches = 0
 
-    def collect_search_records() -> list[SearchStageRecord]:
+    def collect_search_records() -> None:
         nonlocal flushed_searches
         for record in runtime.search_records[flushed_searches:]:
-            _append_jsonl(
-                scenario_root / "retrieval.jsonl", record.model_dump(mode="json")
-            )
+            _append_jsonl(scenario_root / "retrieval.jsonl", record.model_dump(mode="json"))
             retrieval_records.append(record)
         flushed_searches = len(runtime.search_records)
-        return list(retrieval_records)
 
-    async def finish(
-        status: str, error: str | None
-    ) -> ScenarioExecution:
-        cancel_evidence: list[CancelEvidence] = []
-        if runtime.service is not None:
-            cancel_evidence = await read_cancel_evidence(
-                runtime.service.queries, scenario["_session_ids"]
-            )
+    async def finish(status: str, error: str | None) -> ScenarioExecution:
+        cancel_evidence = await read_cancel_evidence(runtime.service.queries, scenario["_session_ids"]) if runtime.service is not None else []
         execution = _seal_execution(ScenarioExecution(
-            run_id=run_id,
-            scenario_id=scenario["scenario_id"],
-            dataset=_dataset_identity(dataset),
-            scenario_sha256=scenario_sha256,
-            execution_sha256="0" * 64,
-            status=status,
-            error=error,
-            session_ids=list(scenario["_session_ids"]),
-            initial_state_sha256=sha256_text(
-                canonical_json(scenario["initial_state"])
-            ),
-            initial_projection=initial_projection,
-            expected_event_ids=list(plan.event_ids),
-            expected_checkpoint_ids=list(plan.checkpoint_ids),
-            events=list(captures),
-            assertion_checkpoints=list(assertion_entries),
-            generation_checkpoints=list(generation_entries),
-            retrieval=list(retrieval_records),
-            proposal_bindings=dict(bindings),
-            generation_metrics=dict(plan.generation_metrics),
-            cancel_evidence=cancel_evidence,
-            context_gaps=[
-                gap for capture in captures for gap in capture.context_gaps
-            ],
+            run_id=run_id, scenario_id=scenario["scenario_id"], dataset=_dataset_identity(dataset),
+            scenario_sha256=scenario_sha256, execution_sha256="0" * 64, status=status, error=error,
+            session_ids=list(scenario["_session_ids"]), initial_state_sha256=sha256_text(canonical_json(scenario["initial_state"])),
+            initial_projection=initial_projection, expected_event_ids=list(plan.event_ids), expected_checkpoint_ids=list(plan.checkpoint_ids),
+            events=list(captures), assertion_checkpoints=list(assertion_entries), generation_checkpoints=list(generation_entries),
+            retrieval=list(retrieval_records), proposal_bindings=dict(bindings), generation_metrics=dict(plan.generation_metrics),
+            cancel_evidence=cancel_evidence, context_gaps=[g for c in captures for g in c.context_gaps],
         ))
         _write_event_evidence(scenario_root, captures)
-        _write_json(
-            scenario_root / EXECUTION_FILENAME,
-            execution.model_dump(mode="json"),
-        )
+        _write_json(scenario_root / EXECUTION_FILENAME, execution.model_dump(mode="json"))
         return execution
 
     try:
         await runtime.open()
         session_id = str(uuid4())
-        await runtime.service.create_session_result(
-            session_id, scenario["scenario_id"], credentials=()
-        )
+        await runtime.service.create_session_result(session_id, scenario["scenario_id"], credentials=())
         scenario["_session_ids"].append(session_id)
-        await _seed_initial_state(
-            runtime, scenario["initial_state"], initial_now
-        )
-        projection = await runtime.projection(scenario["_session_ids"])
-        initial = _verify_initial_projection(
-            projection, scenario["initial_state"]
-        )
-        initial_projection = projection
-        _write_json(scenario_root / "initial-state.json", {
-            "scenario_id": scenario["scenario_id"],
-            "initial_state": scenario["initial_state"],
-            "projection": projection.model_dump(mode="json"),
-            "verified": initial,
-        })
+        await _seed_initial_state(runtime, scenario["initial_state"], initial_now)
+        initial_projection = await runtime.projection(scenario["_session_ids"])
+        verified = _verify_initial_projection(initial_projection, scenario["initial_state"])
+        _write_json(scenario_root / "initial-state.json", {"scenario_id": scenario["scenario_id"], "initial_state": scenario["initial_state"], "projection": initial_projection.model_dump(mode="json"), "verified": verified})
         prior_messages = scenario["input"]["prior_messages"]
-        needs_model = any(
-            event["type"] == "message" for event in scenario["events"]
-        ) or any(row["role"] == "assistant" for row in prior_messages)
+        needs_model = any(e["type"] == "message" for e in scenario["events"]) or any(r["role"] == "assistant" for r in prior_messages)
         if needs_model and model is None:
             try:
                 model = load_model_config()
             except ModelNotConfigured as error:
-                raise ScenarioModelUnavailable(
-                    scenario["scenario_id"], None, str(error)
-                ) from error
-        tools = create_file_tools(session_id, tmp_root=scenario_root / "tmp")
-        await _seed_prior_messages(
-            runtime,
-            session_id,
-            prior_messages,
-            model,
-            tools,
-            initial_now,
-        )
+                raise ScenarioModelUnavailable(scenario["scenario_id"], None, str(error)) from error
+        await _seed_prior_messages(runtime, session_id, prior_messages, model, create_file_tools(session_id, tmp_root=scenario_root / "tmp"), initial_now)
         operation_by_ref: dict[str, str] = {}
         repeated_confirms: set[str] = set()
         entry_to_event = _entry_to_event(captures)
-        bindings = _bindings_for_projection(
-            runtime,
-            await runtime.projection(scenario["_session_ids"]),
-            entry_to_event,
-            operation_by_ref,
-        )
+        bindings = _bindings_for_projection(runtime, await runtime.projection(scenario["_session_ids"]), entry_to_event, operation_by_ref)
         for index, event in enumerate(scenario["events"]):
             event_type = event["type"]
-            event_now = initial_now + index
             if event_type not in EVENT_TYPES:
-                raise ScenarioBlocked(
-                    scenario["scenario_id"], event["event_id"], "未知事件类型"
-                )
+                raise ScenarioBlocked(scenario["scenario_id"], event["event_id"], "未知事件类型")
             runtime.event_id = event["event_id"]
             if event_type == "message":
-                capture = await _run_message_event(
-                    runtime,
-                    dataset,
-                    scenario,
-                    event,
-                    index,
-                    session_id,
-                    scenario["_session_ids"],
-                    event_now,
-                    model=model,
-                )
+                capture = await _run_message_event(runtime, dataset, scenario, event, index, session_id, scenario["_session_ids"], initial_now + index, model=model)
                 entry_to_event[capture.request_entry_id] = event["event_id"]
             elif event_type == "confirm":
-                projection = await runtime.projection(
-                    scenario["_session_ids"]
-                )
-                bindings = _bindings_for_projection(
-                    runtime, projection, entry_to_event, operation_by_ref
-                )
-                capture = await _run_confirm_event(
-                    runtime,
-                    scenario,
-                    event,
-                    session_id,
-                    scenario["_session_ids"],
-                    bindings,
-                    operation_by_ref,
-                    repeated_confirms,
-                    event_now,
-                    model=model,
-                )
+                bindings = _bindings_for_projection(runtime, await runtime.projection(scenario["_session_ids"]), entry_to_event, operation_by_ref)
+                capture = await _run_confirm_event(runtime, scenario, event, session_id, scenario["_session_ids"], bindings, operation_by_ref, repeated_confirms, initial_now + index, model=model)
             elif event_type == "cancel":
-                projection = await runtime.projection(
-                    scenario["_session_ids"]
-                )
-                bindings = _bindings_for_projection(
-                    runtime, projection, entry_to_event, operation_by_ref
-                )
-                capture = await _run_cancel_event(
-                    runtime,
-                    scenario,
-                    event,
-                    session_id,
-                    scenario["_session_ids"],
-                    bindings,
-                    captures,
-                )
+                bindings = _bindings_for_projection(runtime, await runtime.projection(scenario["_session_ids"]), entry_to_event, operation_by_ref)
+                capture = await _run_cancel_event(runtime, scenario, event, session_id, scenario["_session_ids"], bindings, captures)
             elif event_type == "session_switch":
-                capture, session_id = await _run_session_switch(
-                    runtime, scenario, event, scenario["_session_ids"]
-                )
+                capture, session_id = await _run_session_switch(runtime, scenario, event, scenario["_session_ids"])
             else:
-                capture = await _run_restart_event(
-                    runtime, scenario, event, session_id, scenario["_session_ids"]
-                )
+                capture = await _run_restart_event(runtime, scenario, event, session_id, scenario["_session_ids"])
             captures.append(capture)
             scenario["_captures"] = captures
-            _append_jsonl(
-                scenario_root / "events.jsonl",
-                capture.model_dump(mode="json"),
-            )
-            _append_jsonl(
-                scenario_root / "context.jsonl",
-                _context_rows([capture])[0],
-            )
+            _append_jsonl(scenario_root / "events.jsonl", capture.model_dump(mode="json"))
+            _append_jsonl(scenario_root / "context.jsonl", _context_rows([capture])[0])
             collect_search_records()
             runtime.event_id = None
-            projection = await runtime.projection(
-                scenario["_session_ids"]
-            )
-            bindings = _bindings_for_projection(
-                runtime, projection, entry_to_event, operation_by_ref
-            )
-            event_assertions = await _assertion_checkpoint_evidence(
-                runtime,
-                dataset,
-                scenario,
-                event,
-                capture,
-                bindings,
-            )
-            for entry in event_assertions:
+            bindings = _bindings_for_projection(runtime, await runtime.projection(scenario["_session_ids"]), entry_to_event, operation_by_ref)
+            for entry in await _assertion_checkpoint_evidence(runtime, dataset, scenario, event, capture, bindings):
                 assertion_entries.append(entry)
-                _append_jsonl(
-                    scenario_root / "assertion-evidence.jsonl",
-                    entry.model_dump(mode="json"),
-                )
-            event_generation = await _generation_checkpoint_evidence(
-                runtime, scenario, event, capture
-            )
-            for entry in event_generation:
+                _append_jsonl(scenario_root / "assertion-evidence.jsonl", entry.model_dump(mode="json"))
+            for entry in await _generation_checkpoint_evidence(runtime, scenario, event, capture):
                 generation_entries.append(entry)
-                _append_jsonl(
-                    scenario_root / "generation-input.jsonl",
-                    entry.model_dump(mode="json"),
-                )
+                _append_jsonl(scenario_root / "generation-input.jsonl", entry.model_dump(mode="json"))
             _write_event_evidence(scenario_root, captures)
         return await finish("completed", None)
     except ScenarioError as error:
-        execution = await finish(
-            "blocked", sanitize_error_text(str(error))
-        )
-        error.execution = execution
+        error.execution = await finish("blocked", sanitize_error_text(str(error)))
         error.observed_events = len(captures)
-        error.observed_checkpoints = _execution_checkpoint_count(
-            assertion_entries, generation_entries
-        )
-        error.context_gaps = [
-            f"{scenario['scenario_id']}:{gap.reason}"
-            for capture in captures
-            for gap in capture.context_gaps
-        ]
+        error.observed_checkpoints = _execution_checkpoint_count(assertion_entries, generation_entries)
+        error.context_gaps = [f"{scenario['scenario_id']}:{g.reason}" for c in captures for g in c.context_gaps]
         raise
     except Exception as error:
-        execution = await finish(
-            "failed",
-            sanitize_error_text(f"{type(error).__name__}: {error}"),
-        )
-        error.execution = execution
+        error.execution = await finish("failed", sanitize_error_text(f"{type(error).__name__}: {error}"))
         raise
     finally:
         await runtime.close()
 
-
 def _write_jsonl(path: Path, rows: Sequence[ArtifactModel]) -> None:
     _write_json_rows(path, rows)
 
-
-def _write_scoring_jsonl(
-    scenario_root: Path, artifact: ScenarioArtifact
-) -> None:
+def _write_scoring_jsonl(scenario_root: Path, artifact: ScenarioArtifact) -> None:
     if artifact.assertions:
         _write_jsonl(scenario_root / "assertions.jsonl", artifact.assertions)
     if artifact.generation:
         _write_jsonl(scenario_root / "generation.jsonl", artifact.generation)
 
-
-def _write_external_evidence(
-    scenario_root: Path, record: ExternalScenarioScoring
-) -> None:
-    _write_json(
-        scenario_root / EXTERNAL_SCORING_FILENAME,
-        record.model_dump(mode="json"),
-    )
+def _write_external_evidence(scenario_root: Path, record: ExternalScenarioScoring) -> None:
+    _write_json(scenario_root / EXTERNAL_SCORING_FILENAME, record.model_dump(mode="json"))
     if record.assertions:
         _write_jsonl(scenario_root / "assertions.jsonl", record.assertions)
 
-
-def _external_error_document(
-    error: Exception,
-    outcome: ExternalScenarioOutcome,
-) -> dict[str, Any]:
-    execution = outcome.execution
+def _external_error_document(error: Exception, outcome: ExternalScenarioOutcome) -> dict[str, Any]:
+    ex = outcome.execution
     return {
-        "scenario_id": execution.scenario_id,
-        "error_type": type(error).__name__,
-        "reason": sanitize_error_text(str(error)),
-        "details": getattr(error, "details", None),
-        "scoring_mode": "external",
-        "protocol_version": EXTERNAL_PROTOCOL_VERSION,
-        "execution_status": outcome.record.execution_status,
-        "assertion_status": outcome.record.assertion_status,
+        "scenario_id": ex.scenario_id, "error_type": type(error).__name__, "reason": sanitize_error_text(str(error)),
+        "details": getattr(error, "details", None), "scoring_mode": "external", "protocol_version": EXTERNAL_PROTOCOL_VERSION,
+        "execution_status": outcome.record.execution_status, "assertion_status": outcome.record.assertion_status,
         "generation_scoring_status": outcome.record.generation_scoring_status,
-        "observed_events": len(execution.events),
-        "observed_checkpoints": _external_observed_checkpoints(execution),
+        "observed_events": len(ex.events), "observed_checkpoints": _external_observed_checkpoints(ex),
         "incomplete": outcome.record.incomplete,
     }
 
-
-async def run_external_scenario(
-    dataset: EvaluationDataset,
-    scenario: dict,
-    *,
-    run_id: str,
-    root: Path,
-    enable_model: bool,
-    model: ModelConfig | None = None,
-) -> ExternalScenarioOutcome:
+async def run_external_scenario(dataset: EvaluationDataset, scenario: dict, *, run_id: str, root: Path, enable_model: bool, model: ModelConfig | None = None) -> ExternalScenarioOutcome:
     require_frozen_scenario(dataset, scenario)
-    return await _run_external_scenario(
-        dataset, scenario, run_id=run_id, root=root, enable_model=enable_model, model=model
-    )
+    return await _run_external_scenario(dataset, scenario, run_id=run_id, root=root, enable_model=enable_model, model=model)
 
-
-async def _run_external_scenario(
-    dataset: EvaluationDataset,
-    scenario: dict,
-    *,
-    run_id: str,
-    root: Path,
-    enable_model: bool,
-    model: ModelConfig | None = None,
-) -> ExternalScenarioOutcome:
+async def _run_external_scenario(dataset: EvaluationDataset, scenario: dict, *, run_id: str, root: Path, enable_model: bool, model: ModelConfig | None = None) -> ExternalScenarioOutcome:
     scenario_root = root / scenario["scenario_id"]
     try:
-        execution = await _execute_scenario(
-            dataset,
-            scenario,
-            run_id=run_id,
-            root=root,
-            enable_model=enable_model,
-            model=model,
-        )
-    except ScenarioError as error:
-        execution = getattr(error, "execution", None)
-        if execution is None:
-            raise
-        outcome = ExternalScenarioOutcome(
-            record=score_execution_external(execution, scenario["assertions"]),
-            execution=execution,
-        )
-        error.external_outcome = outcome
-        error.observed_events = len(execution.events)
-        error.observed_checkpoints = _execution_checkpoint_count(
-            execution.assertion_checkpoints,
-            execution.generation_checkpoints,
-        )
-        error.context_gaps = [
-            f"{execution.scenario_id}:{gap.reason}"
-            for gap in execution.context_gaps
-        ]
-        _write_external_evidence(scenario_root, outcome.record)
-        _write_json(
-            scenario_root / "blocked.json",
-            _external_error_document(error, outcome),
-        )
-        raise
+        execution = await _execute_scenario(dataset, scenario, run_id=run_id, root=root, enable_model=enable_model, model=model)
     except Exception as error:
         execution = getattr(error, "execution", None)
         if execution is None:
             raise
-        outcome = ExternalScenarioOutcome(
-            record=score_execution_external(execution, scenario["assertions"]),
-            execution=execution,
-        )
+        outcome = ExternalScenarioOutcome(record=score_execution_external(execution, scenario["assertions"]), execution=execution)
         error.external_outcome = outcome
+        if isinstance(error, ScenarioError):
+            error.observed_events = len(execution.events)
+            error.observed_checkpoints = _execution_checkpoint_count(execution.assertion_checkpoints, execution.generation_checkpoints)
+            error.context_gaps = [f"{execution.scenario_id}:{g.reason}" for g in execution.context_gaps]
         _write_external_evidence(scenario_root, outcome.record)
-        _write_json(
-            scenario_root / "failure.json",
-            _external_error_document(error, outcome),
-        )
+        _write_json(scenario_root / ("blocked.json" if isinstance(error, ScenarioError) else "failure.json"), _external_error_document(error, outcome))
         raise
-    outcome = ExternalScenarioOutcome(
-        record=score_execution_external(execution, scenario["assertions"]),
-        execution=execution,
-    )
+    outcome = ExternalScenarioOutcome(record=score_execution_external(execution, scenario["assertions"]), execution=execution)
     _write_external_evidence(scenario_root, outcome.record)
     return outcome
 
+def _write_error_bundle(scenario_root: Path, execution: ScenarioExecution, error: Exception, partial: ScenarioArtifact, *, blocked: bool, observed_checkpoints: int) -> None:
+    doc = {"scenario_id": execution.scenario_id, "error_type": type(error).__name__, "reason": sanitize_error_text(str(error)), "observed_events": len(partial.events), "observed_checkpoints": observed_checkpoints}
+    if blocked:
+        doc["details"] = getattr(error, "details", None)
+    _write_json(scenario_root / ("blocked.json" if blocked else "failure.json"), doc)
+    _write_json(scenario_root / "partial.json", partial.model_dump(mode="json"))
+    _write_scoring_jsonl(scenario_root, partial)
 
 async def run_scenario(
-    dataset: EvaluationDataset,
-    scenario: dict,
-    *,
-    run_id: str,
-    root: Path,
-    enable_model: bool,
-    judge: JudgeConfig | None,
-    judge_timeout: float | None,
-    scoring_mode: ScoringMode = "ragas",
-    model: ModelConfig | None = None,
+    dataset: EvaluationDataset, scenario: dict, *, run_id: str, root: Path, enable_model: bool,
+    judge: JudgeConfig | None, judge_timeout: float | None, scoring_mode: ScoringMode = "ragas", model: ModelConfig | None = None,
 ) -> ScenarioArtifact | ExternalScenarioScoring:
     require_frozen_scenario(dataset, scenario)
-    return await _run_scenario(
-        dataset, scenario, run_id=run_id, root=root, enable_model=enable_model,
-        judge=judge, judge_timeout=judge_timeout, scoring_mode=scoring_mode, model=model,
-    )
-
+    return await _run_scenario(dataset, scenario, run_id=run_id, root=root, enable_model=enable_model, judge=judge, judge_timeout=judge_timeout, scoring_mode=scoring_mode, model=model)
 
 async def _run_scenario(
-    dataset: EvaluationDataset,
-    scenario: dict,
-    *,
-    run_id: str,
-    root: Path,
-    enable_model: bool,
-    judge: JudgeConfig | None,
-    judge_timeout: float | None,
-    scoring_mode: ScoringMode = "ragas",
-    model: ModelConfig | None = None,
+    dataset: EvaluationDataset, scenario: dict, *, run_id: str, root: Path, enable_model: bool,
+    judge: JudgeConfig | None, judge_timeout: float | None, scoring_mode: ScoringMode = "ragas", model: ModelConfig | None = None,
 ) -> ScenarioArtifact | ExternalScenarioScoring:
     scoring_protocol(scoring_mode)
     if enable_model and scoring_mode == "ragas" and judge is not None:
-        if model is None:
-            model = load_model_config()
+        model = load_model_config() if model is None else model
         if judge != JudgeConfig.from_model_config(model):
             raise ValueError("裁判配置与生成模型快照不一致")
-    _require_execution_config(
-        scenario,
-        enable_model=enable_model,
-        judge=judge,
-        judge_timeout=judge_timeout,
-        scoring_mode=scoring_mode,
-        model=model,
-    )
+    _require_execution_config(scenario, enable_model=enable_model, judge=judge, judge_timeout=judge_timeout, scoring_mode=scoring_mode, model=model)
     if scoring_mode == "external":
-        outcome = await _run_external_scenario(
-            dataset,
-            scenario,
-            run_id=run_id,
-            root=root,
-            enable_model=enable_model,
-            model=model,
-        )
-        return outcome.record
+        return (await _run_external_scenario(dataset, scenario, run_id=run_id, root=root, enable_model=enable_model, model=model)).record
     scenario_root = root / scenario["scenario_id"]
     try:
-        execution = await _execute_scenario(
-            dataset,
-            scenario,
-            run_id=run_id,
-            root=root,
-            enable_model=enable_model,
-            model=model,
-        )
-    except ScenarioError as error:
-        execution = getattr(error, "execution", None)
-        if execution is None:
-            raise
-        try:
-            partial = await score_execution(
-                execution, judge=judge, judge_timeout=judge_timeout
-            )
-        except Exception as scoring_error:
-            partial = _blocked_artifact(
-                execution,
-                f"{type(scoring_error).__name__}: {scoring_error}",
-            )
-        if isinstance(error, ScenarioBlocked):
-            error.observed_events = len(partial.events)
-            error.observed_checkpoints = _observed_checkpoints(
-                partial.assertions, partial.generation
-            )
-            error.context_gaps = [
-                f"{execution.scenario_id}:{gap.reason}"
-                for gap in partial.context_gaps
-            ]
-            error.artifact = partial
-        _write_json(scenario_root / "blocked.json", {
-            "scenario_id": execution.scenario_id,
-            "error_type": type(error).__name__,
-            "reason": sanitize_error_text(str(error)),
-            "details": getattr(error, "details", None),
-            "observed_events": len(partial.events),
-            "observed_checkpoints": _observed_checkpoints(
-                partial.assertions, partial.generation
-            ),
-        })
-        _write_json(scenario_root / "partial.json", partial.model_dump(mode="json"))
-        _write_scoring_jsonl(scenario_root, partial)
-        raise
+        execution = await _execute_scenario(dataset, scenario, run_id=run_id, root=root, enable_model=enable_model, model=model)
     except Exception as error:
         execution = getattr(error, "execution", None)
         if execution is None:
             raise
+        blocked = isinstance(error, ScenarioError)
         try:
-            partial = await score_execution(
-                execution, judge=judge, judge_timeout=judge_timeout
-            )
+            partial = await score_execution(execution, judge=judge, judge_timeout=judge_timeout)
         except Exception as scoring_error:
-            partial = _failure_artifact(
-                execution,
-                f"{type(scoring_error).__name__}: {scoring_error}",
-            )
-        _write_json(scenario_root / "failure.json", {
-            "scenario_id": execution.scenario_id,
-            "error_type": type(error).__name__,
-            "reason": sanitize_error_text(str(error)),
-            "observed_events": len(partial.events),
-            "observed_checkpoints": _observed_checkpoints(
-                partial.assertions, partial.generation
-            ),
-        })
-        _write_json(scenario_root / "partial.json", partial.model_dump(mode="json"))
-        _write_scoring_jsonl(scenario_root, partial)
+            msg = f"{type(scoring_error).__name__}: {scoring_error}"
+            partial = _blocked_artifact(execution, msg) if blocked else _failure_artifact(execution, msg)
+        obs_cp = _observed_checkpoints(partial.assertions, partial.generation)
+        if isinstance(error, ScenarioBlocked):
+            error.observed_events, error.observed_checkpoints, error.artifact = len(partial.events), obs_cp, partial
+            error.context_gaps = [f"{execution.scenario_id}:{g.reason}" for g in partial.context_gaps]
+        _write_error_bundle(scenario_root, execution, error, partial, blocked=blocked, observed_checkpoints=obs_cp)
         raise
     try:
-        artifact = await score_execution(
-            execution, judge=judge, judge_timeout=judge_timeout
-        )
-    except ScenarioBlocked as error:
-        partial = _blocked_artifact(execution, str(error))
-        error.artifact = partial
-        error.observed_events = len(partial.events)
-        error.observed_checkpoints = _execution_checkpoint_count(
-            execution.assertion_checkpoints,
-            execution.generation_checkpoints,
-        )
-        error.context_gaps = [
-            f"{execution.scenario_id}:{gap.reason}"
-            for gap in partial.context_gaps
-        ]
-        _write_json(scenario_root / "blocked.json", {
-            "scenario_id": execution.scenario_id,
-            "error_type": type(error).__name__,
-            "reason": sanitize_error_text(str(error)),
-            "details": getattr(error, "details", None),
-            "observed_events": len(partial.events),
-            "observed_checkpoints": error.observed_checkpoints,
-        })
-        _write_json(scenario_root / "partial.json", partial.model_dump(mode="json"))
-        _write_scoring_jsonl(scenario_root, partial)
-        raise
+        artifact = await score_execution(execution, judge=judge, judge_timeout=judge_timeout)
     except Exception as error:
-        partial = _failure_artifact(
-            execution, f"{type(error).__name__}: {error}"
-        )
-        _write_json(scenario_root / "failure.json", {
-            "scenario_id": execution.scenario_id,
-            "error_type": type(error).__name__,
-            "reason": sanitize_error_text(str(error)),
-            "observed_events": len(execution.events),
-            "observed_checkpoints": _execution_checkpoint_count(
-                execution.assertion_checkpoints,
-                execution.generation_checkpoints,
-            ),
-        })
-        _write_json(scenario_root / "partial.json", partial.model_dump(mode="json"))
-        _write_scoring_jsonl(scenario_root, partial)
+        blocked = isinstance(error, ScenarioBlocked)
+        partial = _blocked_artifact(execution, str(error)) if blocked else _failure_artifact(execution, f"{type(error).__name__}: {error}")
+        obs_cp = _execution_checkpoint_count(execution.assertion_checkpoints, execution.generation_checkpoints)
+        if blocked:
+            error.artifact, error.observed_events, error.observed_checkpoints = partial, len(partial.events), obs_cp
+            error.context_gaps = [f"{execution.scenario_id}:{g.reason}" for g in partial.context_gaps]
+        _write_error_bundle(scenario_root, execution, error, partial, blocked=blocked, observed_checkpoints=obs_cp)
         raise
-    _write_json(
-        scenario_root / "scenario.json", artifact.model_dump(mode="json")
-    )
+    _write_json(scenario_root / "scenario.json", artifact.model_dump(mode="json"))
     _write_scoring_jsonl(scenario_root, artifact)
     return artifact
 
-
 def _incomplete_items(artifact: ScenarioArtifact) -> list[str]:
-    items: list[str] = []
-    for checkpoint in artifact.assertions:
-        if checkpoint.binding_error is not None:
-            items.append(
-                f"{artifact.scenario_id}/{checkpoint.checkpoint_id}:binding_error"
-            )
-        if checkpoint.runner_error is not None:
-            items.append(
-                f"{artifact.scenario_id}/{checkpoint.checkpoint_id}:runner_error"
-            )
-    for checkpoint in artifact.generation:
-        if checkpoint.runner_error is not None:
-            items.append(
-                f"{artifact.scenario_id}/{checkpoint.checkpoint_id}:scoring_error"
-            )
-        if checkpoint.result is not None:
-            for outcome in checkpoint.result.outcomes:
-                if outcome.status in {"failed", "applicable"}:
-                    items.append(
-                        f"{artifact.scenario_id}/{checkpoint.checkpoint_id}/"
-                        f"{outcome.metric}:{outcome.status}"
-                    )
-    actual_metrics = {
-        (checkpoint.checkpoint_id, outcome.metric)
-        for checkpoint in artifact.generation
-        if checkpoint.result is not None
-        for outcome in checkpoint.result.outcomes
-    }
-    for checkpoint_id, metrics in artifact.generation_metrics.items():
-        for metric in metrics:
-            if (checkpoint_id, metric) not in actual_metrics:
-                items.append(
-                    f"{artifact.scenario_id}/{checkpoint_id}/{metric}:missing"
-                )
+    items = []
+    for c in artifact.assertions:
+        if c.binding_error is not None:
+            items.append(f"{artifact.scenario_id}/{c.checkpoint_id}:binding_error")
+        if c.runner_error is not None:
+            items.append(f"{artifact.scenario_id}/{c.checkpoint_id}:runner_error")
+    for c in artifact.generation:
+        if c.runner_error is not None:
+            items.append(f"{artifact.scenario_id}/{c.checkpoint_id}:scoring_error")
+        if c.result is not None:
+            items.extend(f"{artifact.scenario_id}/{c.checkpoint_id}/{o.metric}:{o.status}" for o in c.result.outcomes if o.status in {"failed", "applicable"})
+    actual = {(c.checkpoint_id, o.metric) for c in artifact.generation if c.result is not None for o in c.result.outcomes}
+    for cid, metrics in artifact.generation_metrics.items():
+        items.extend(f"{artifact.scenario_id}/{cid}/{m}:missing" for m in metrics if (cid, m) not in actual)
     return items
-
 
 @dataclass
 class RunAggregate:
@@ -4175,107 +2102,43 @@ class RunAggregate:
     incomplete: list[str] = field(default_factory=list)
     context_gaps: list[str] = field(default_factory=list)
 
-
-def accumulate_artifact(
-    aggregate: RunAggregate, artifact: ScenarioArtifact
-) -> None:
-    # 完成场景与阻塞场景的部分产物使用同一汇总口径：已产出的结果保留真实状态与身份。
+def accumulate_artifact(aggregate: RunAggregate, artifact: ScenarioArtifact) -> None:
     aggregate.incomplete.extend(_incomplete_items(artifact))
-    aggregate.judge_evidence.extend(
-        item for checkpoint in artifact.generation for item in checkpoint.evidence
-    )
-    aggregate.judge_attempt_models.update(
-        attempt.judge_model
-        for checkpoint in artifact.generation
-        for attempt in checkpoint.attempts
-    )
+    aggregate.judge_evidence.extend(i for c in artifact.generation for i in c.evidence)
+    aggregate.judge_attempt_models.update(a.judge_model for c in artifact.generation for a in c.attempts)
     aggregate.events += len(artifact.events)
-    aggregate.checkpoints += _observed_checkpoints(
-        artifact.assertions, artifact.generation
-    )
-    aggregate.metric_keys.update(
-        (artifact.scenario_id, item.checkpoint_id, outcome.metric)
-        for item in artifact.generation
-        if item.result is not None
-        for outcome in item.result.outcomes
-    )
-    aggregate.statuses.update(
-        (artifact.scenario_id, item.checkpoint_id, outcome.metric, outcome.status)
-        for item in artifact.generation
-        if item.result is not None
-        for outcome in item.result.outcomes
-    )
+    aggregate.checkpoints += _observed_checkpoints(artifact.assertions, artifact.generation)
+    for c in artifact.generation:
+        if c.result is not None:
+            for o in c.result.outcomes:
+                aggregate.metric_keys.add((artifact.scenario_id, c.checkpoint_id, o.metric))
+                aggregate.statuses.add((artifact.scenario_id, c.checkpoint_id, o.metric, o.status))
     aggregate.search_records.extend(artifact.retrieval)
-    aggregate.context_gaps.extend(
-        f"{artifact.scenario_id}:{gap.reason}" for gap in artifact.context_gaps
-    )
+    aggregate.context_gaps.extend(f"{artifact.scenario_id}:{g.reason}" for g in artifact.context_gaps)
 
-
-def accumulate_partial(
-    scenario_root: Path, aggregate: RunAggregate
-) -> None:
-    # 失败场景按已落盘的 partial.json 交接证据：真实产出进入汇总，失败本身仍留在 failed 列表。
+def accumulate_partial(scenario_root: Path, aggregate: RunAggregate) -> None:
     path = scenario_root / "partial.json"
-    if not path.exists():
-        return
-    accumulate_artifact(
-        aggregate, ScenarioArtifact.model_validate_json(path.read_text(encoding="utf-8"))
-    )
+    if path.exists():
+        accumulate_artifact(aggregate, ScenarioArtifact.model_validate_json(path.read_text(encoding="utf-8")))
 
-
-def build_coverage(
-    plan: ExecutionPlan, aggregate: RunAggregate, completed: Sequence[str]
-) -> CoverageArtifact:
-    expected_metric_keys = {
-        (item.scenario_id, checkpoint_id, metric)
-        for item in plan.scenarios
-        for checkpoint_id, metrics in item.generation_metrics.items()
-        for metric in metrics
-    }
-    status_by_metric: dict[tuple[str, str, str], str] = {}
-    for scenario_id, checkpoint_id, metric, status in aggregate.statuses:
-        key = (scenario_id, checkpoint_id, metric)
-        if key in expected_metric_keys:
-            status_by_metric[key] = status
-    observed = expected_metric_keys & aggregate.metric_keys
+def build_coverage(plan: ExecutionPlan, aggregate: RunAggregate, completed: Sequence[str]) -> CoverageArtifact:
+    expected_keys = {(i.scenario_id, cid, m) for i in plan.scenarios for cid, ms in i.generation_metrics.items() for m in ms}
+    status_by_key = {(s, c, m): st for s, c, m, st in aggregate.statuses if (s, c, m) in expected_keys}
+    observed = expected_keys & aggregate.metric_keys
     return CoverageArtifact(
-        expected_scenarios=plan.expected_scenarios,
-        observed_scenarios=len(completed),
-        expected_events=plan.expected_events,
-        observed_events=aggregate.events,
-        expected_checkpoints=plan.expected_checkpoints,
-        observed_checkpoints=aggregate.checkpoints,
-        expected_metrics=plan.expected_metrics,
-        observed_metrics=len(observed),
-        succeeded_metrics=sum(
-            1 for status in status_by_metric.values() if status == "succeeded"
-        ),
-        failed_metrics=sum(
-            1 for status in status_by_metric.values() if status == "failed"
-        ),
-        not_applicable_metrics=sum(
-            1 for status in status_by_metric.values() if status == "not_applicable"
-        ),
-        unexecuted_metrics=len(expected_metric_keys - aggregate.metric_keys),
-        context_gaps=len(aggregate.context_gaps),
-        missing=[
-            item.scenario_id
-            for item in plan.scenarios
-            if item.scenario_id not in completed
-        ],
-        missing_metrics=sorted(
-            f"{scenario_id}/{checkpoint_id}/{metric}"
-            for scenario_id, checkpoint_id, metric in expected_metric_keys - observed
-        ),
+        expected_scenarios=plan.expected_scenarios, observed_scenarios=len(completed),
+        expected_events=plan.expected_events, observed_events=aggregate.events,
+        expected_checkpoints=plan.expected_checkpoints, observed_checkpoints=aggregate.checkpoints,
+        expected_metrics=plan.expected_metrics, observed_metrics=len(observed),
+        succeeded_metrics=sum(1 for st in status_by_key.values() if st == "succeeded"),
+        failed_metrics=sum(1 for st in status_by_key.values() if st == "failed"),
+        not_applicable_metrics=sum(1 for st in status_by_key.values() if st == "not_applicable"),
+        unexecuted_metrics=len(expected_keys - aggregate.metric_keys), context_gaps=len(aggregate.context_gaps),
+        missing=[i.scenario_id for i in plan.scenarios if i.scenario_id not in completed],
+        missing_metrics=sorted(f"{s}/{c}/{m}" for s, c, m in expected_keys - observed),
     )
 
-
-def judge_attempt_identity(
-    attempt_models: Iterable[str],
-    generation_model: str | None,
-    judge_model: str | None,
-) -> tuple[dict[str, Any], list[str]]:
-    # 裁判尝试模型必须唯一：多模型冲突同时登记身份字段与缺失项，供 missing 与 incomplete 派生。
+def judge_attempt_identity(attempt_models: Iterable[str], generation_model: str | None, judge_model: str | None) -> tuple[dict[str, Any], list[str]]:
     models = sorted(attempt_models)
     fields: dict[str, Any] = {}
     missing: list[str] = []
@@ -4284,26 +2147,58 @@ def judge_attempt_identity(
     elif len(models) > 1:
         fields["judge_attempt_model_conflict"] = models
         missing.append("judge_model_conflict")
-    effective = judge_model
-    if effective is None and len(models) == 1:
-        effective = models[0]
-    if len(models) > 1 or effective is None or generation_model is None:
-        fields["judge_same_as_generation"] = None
-    else:
-        fields["judge_same_as_generation"] = generation_model == effective
+    effective = judge_model if judge_model is not None else (models[0] if len(models) == 1 else None)
+    fields["judge_same_as_generation"] = None if (len(models) > 1 or effective is None or generation_model is None) else (generation_model == effective)
     return fields, missing
 
+def _build_run_identity(
+    dataset: EvaluationDataset, run_id: str, *, enable_model: bool, model: ModelConfig | None,
+    search_records: Sequence[SearchStageRecord], scoring_mode: ScoringMode,
+    judge_evidence: Sequence[GenerationMetricEvidence] = (), judge_attempt_models: Iterable[str] = (),
+    incomplete: list[str],
+) -> dict[str, Any]:
+    identity: dict[str, Any] = {
+        "run_id": run_id, "purpose": "validation",
+        "dataset": {k: getattr(dataset, k) for k in ("version", "manifest_sha256", "content_sha256", "corpus_sha256")},
+        "code": code_identity(),
+    }
+    if scoring_mode == "external":
+        identity.update(scoring_mode="external", protocol_version=EXTERNAL_PROTOCOL_VERSION, judge={"ownership": "langfuse", "configuration": "external"})
+    missing: list[str] = []
+    if enable_model:
+        try:
+            identity["generation"] = generation_identity(model)
+        except Exception as error:
+            identity["generation_error"] = sanitize_error_text(f"{type(error).__name__}: {error}")
+            missing.append("generation")
+        retrieval = retrieval_identity()
+        executed_index_identity(search_records, retrieval)
+        identity["retrieval"] = retrieval
+        missing.extend(retrieval.get("missing", []))
+    else:
+        missing.extend(["generation", "retrieval"])
+    if scoring_mode == "ragas":
+        if judge_evidence:
+            try:
+                identity["judge"] = run_judge_identity(judge_evidence).model_dump(mode="json")
+            except Exception as error:
+                identity["judge_error"] = sanitize_error_text(f"{type(error).__name__}: {error}")
+                missing.append("judge")
+        else:
+            missing.append("judge")
+        gen_model = json.loads(identity["generation"]["model"]).get("model") if "generation" in identity else None
+        attempt_fields, attempt_missing = judge_attempt_identity(judge_attempt_models, gen_model, identity.get("judge", {}).get("model"))
+        identity.update(attempt_fields)
+        missing.extend(attempt_missing)
+    identity["missing"] = sorted(set(missing))
+    incomplete.extend(f"identity:{name}" for name in identity["missing"])
+    identity["incomplete"] = sorted(set(incomplete))
+    identity["status"] = "complete" if not incomplete else "incomplete"
+    return identity
 
 async def _run_external_selected(
-    dataset: EvaluationDataset,
-    scenarios: Sequence[dict],
-    *,
-    run_id: str,
-    run_root: Path,
-    enable_model: bool,
-    plan: ExecutionPlan,
-    started_at: str,
-    model: ModelConfig | None,
+    dataset: EvaluationDataset, scenarios: Sequence[dict], *, run_id: str, run_root: Path,
+    enable_model: bool, plan: ExecutionPlan, started_at: str, model: ModelConfig | None,
 ) -> ExternalRunSummary:
     blocked: list[str] = []
     failed: list[str] = []
@@ -4312,164 +2207,62 @@ async def _run_external_selected(
     context_gaps: list[str] = []
     search_records: list[SearchStageRecord] = []
     missing_assertions: list[str] = []
-    counts = {
-        "passed": 0,
-        "failed": 0,
-        "binding_errors": 0,
-        "runner_errors": 0,
-        "generation_ready": 0,
-        "generation_missing": 0,
-    }
-    events = 0
-    checkpoints = 0
+    counts = dict.fromkeys(("passed", "failed", "binding_errors", "runner_errors", "generation_ready", "generation_missing"), 0)
+    events = checkpoints = 0
 
     def accumulate(outcome: ExternalScenarioOutcome) -> None:
         nonlocal events, checkpoints
-        record = outcome.record
-        execution = outcome.execution
-        events += len(execution.events)
-        checkpoints += _external_observed_checkpoints(execution)
-        statistics = assertion_statistics(record.assertions)
-        for key, value in statistics.items():
+        rec, ex = outcome.record, outcome.execution
+        events += len(ex.events)
+        checkpoints += _external_observed_checkpoints(ex)
+        for key, value in assertion_statistics(rec.assertions).items():
             counts[key] += value
-        counts["generation_ready"] += sum(
-            1 for item in record.generation if item.status == "ready"
-        )
-        counts["generation_missing"] += sum(
-            1 for item in record.generation if item.status == "missing"
-        )
-        incomplete.extend(
-            f"{execution.scenario_id}:{item}" for item in record.incomplete
-        )
-        context_gaps.extend(
-            f"{execution.scenario_id}:{gap}" for gap in record.context_gaps
-        )
-        missing_assertions.extend(
-            f"{execution.scenario_id}/{checkpoint_id}"
-            for checkpoint_id in record.missing_assertion_checkpoint_ids
-        )
-        search_records.extend(execution.retrieval)
+        counts["generation_ready"] += sum(1 for i in rec.generation if i.status == "ready")
+        counts["generation_missing"] += sum(1 for i in rec.generation if i.status == "missing")
+        incomplete.extend(f"{ex.scenario_id}:{i}" for i in rec.incomplete)
+        context_gaps.extend(f"{ex.scenario_id}:{g}" for g in rec.context_gaps)
+        missing_assertions.extend(f"{ex.scenario_id}/{cid}" for cid in rec.missing_assertion_checkpoint_ids)
+        search_records.extend(ex.retrieval)
 
     for scenario in scenarios:
         try:
-            outcome = await run_external_scenario(
-                dataset,
-                scenario,
-                run_id=run_id,
-                root=run_root,
-                enable_model=enable_model,
-                model=model,
-            )
+            outcome = await run_external_scenario(dataset, scenario, run_id=run_id, root=run_root, enable_model=enable_model, model=model)
             completed.append(scenario["scenario_id"])
             accumulate(outcome)
-        except ScenarioBlocked as error:
-            blocked.append(sanitize_error_text(str(error)))
-            outcome = getattr(error, "external_outcome", None)
-            if outcome is not None:
-                accumulate(outcome)
         except Exception as error:
-            failed.append(sanitize_error_text(
-                f"{scenario['scenario_id']}: {type(error).__name__}: {error}"
-            ))
-            outcome = getattr(error, "external_outcome", None)
-            if outcome is not None:
+            (blocked if isinstance(error, ScenarioBlocked) else failed).append(
+                sanitize_error_text(str(error) if isinstance(error, ScenarioBlocked) else f"{scenario['scenario_id']}: {type(error).__name__}: {error}")
+            )
+            if (outcome := getattr(error, "external_outcome", None)) is not None:
                 accumulate(outcome)
     coverage = ExternalCoverageArtifact(
-        expected_scenarios=plan.expected_scenarios,
-        observed_scenarios=len(completed),
-        expected_events=plan.expected_events,
-        observed_events=events,
-        expected_checkpoints=plan.expected_checkpoints,
-        observed_checkpoints=checkpoints,
-        assertions_passed=counts["passed"],
-        assertions_failed=counts["failed"],
-        assertions_binding_errors=counts["binding_errors"],
-        assertions_runner_errors=counts["runner_errors"],
-        generation_ready=counts["generation_ready"],
-        generation_missing=counts["generation_missing"],
-        context_gaps=len(context_gaps),
-        missing=[
-            item.scenario_id
-            for item in plan.scenarios
-            if item.scenario_id not in completed
-        ],
+        expected_scenarios=plan.expected_scenarios, observed_scenarios=len(completed),
+        expected_events=plan.expected_events, observed_events=events,
+        expected_checkpoints=plan.expected_checkpoints, observed_checkpoints=checkpoints,
+        assertions_passed=counts["passed"], assertions_failed=counts["failed"],
+        assertions_binding_errors=counts["binding_errors"], assertions_runner_errors=counts["runner_errors"],
+        generation_ready=counts["generation_ready"], generation_missing=counts["generation_missing"],
+        context_gaps=len(context_gaps), missing=[i.scenario_id for i in plan.scenarios if i.scenario_id not in completed],
         missing_assertion_checkpoints=sorted(missing_assertions),
     )
-    identity: dict[str, Any] = {
-        "run_id": run_id,
-        "purpose": "validation",
-        "scoring_mode": "external",
-        "protocol_version": EXTERNAL_PROTOCOL_VERSION,
-        "dataset": {
-            "version": dataset.version,
-            "manifest_sha256": dataset.manifest_sha256,
-            "content_sha256": dataset.content_sha256,
-            "corpus_sha256": dataset.corpus_sha256,
-        },
-        "code": code_identity(),
-        # 裁判配置由 Langfuse 外部管理；实际 Evaluator 身份由后续上传与回收证据记录。
-        "judge": {
-            "ownership": "langfuse",
-            "configuration": "external",
-        },
-    }
-    missing: list[str] = []
-    if enable_model:
-        try:
-            identity["generation"] = generation_identity(model)
-        except Exception as error:
-            identity["generation_error"] = sanitize_error_text(
-                f"{type(error).__name__}: {error}"
-            )
-            missing.append("generation")
-        retrieval = retrieval_identity()
-        executed_index_identity(search_records, retrieval)
-        identity["retrieval"] = retrieval
-        missing.extend(retrieval.get("missing", []))
-    else:
-        missing.extend(["generation", "retrieval"])
-    identity["missing"] = sorted(set(missing))
-    incomplete.extend(f"identity:{name}" for name in identity["missing"])
-    identity["incomplete"] = sorted(set(incomplete))
-    identity["status"] = "complete" if not incomplete else "incomplete"
+    identity = _build_run_identity(dataset, run_id, enable_model=enable_model, model=model, search_records=search_records, scoring_mode="external", incomplete=incomplete)
     complete = (
-        not blocked
-        and not failed
-        and not incomplete
-        and coverage.observed_scenarios == coverage.expected_scenarios
-        and coverage.observed_events == coverage.expected_events
-        and coverage.observed_checkpoints == coverage.expected_checkpoints
+        not blocked and not failed and not incomplete
+        and (coverage.observed_scenarios, coverage.observed_events, coverage.observed_checkpoints)
+        == (coverage.expected_scenarios, coverage.expected_events, coverage.expected_checkpoints)
     )
     summary = ExternalRunSummary(
-        run_id=run_id,
-        purpose="validation",
-        dataset=dataset.identity(),
-        identity=identity,
-        coverage=coverage,
-        scenarios=completed,
-        blocked=blocked,
-        failed=failed,
-        incomplete=sorted(set(incomplete)),
-        context_gaps=sorted(set(context_gaps)),
-        status="awaiting_external_scoring" if complete else "incomplete",
-        started_at=started_at,
-        finished_at=datetime.now(timezone.utc).isoformat(),
+        run_id=run_id, purpose="validation", dataset=dataset.identity(), identity=identity, coverage=coverage,
+        scenarios=completed, blocked=blocked, failed=failed, incomplete=sorted(set(incomplete)),
+        context_gaps=sorted(set(context_gaps)), status="awaiting_external_scoring" if complete else "incomplete",
+        started_at=started_at, finished_at=datetime.now(timezone.utc).isoformat(),
     )
     _write_json(run_root / "run.json", summary.model_dump(mode="json"))
     return summary
 
-
 async def run_selected(
-    dataset: EvaluationDataset,
-    scenarios: Sequence[dict],
-    *,
-    run_id: str,
-    root: Path,
-    enable_model: bool,
-    judge: JudgeConfig | None,
-    judge_timeout: float | None,
-    scoring_mode: ScoringMode = "ragas",
-    model: ModelConfig | None = None,
+    dataset: EvaluationDataset, scenarios: Sequence[dict], *, run_id: str, root: Path, enable_model: bool,
+    judge: JudgeConfig | None, judge_timeout: float | None, scoring_mode: ScoringMode = "ragas", model: ModelConfig | None = None,
 ) -> RunSummary | ExternalRunSummary:
     require_current_scenario_dataset(dataset)
     for scenario in scenarios:
@@ -4477,42 +2270,22 @@ async def run_selected(
     scoring_protocol(scoring_mode)
     if enable_model and model is None:
         model = load_model_config()
-    if enable_model and scoring_mode == "ragas" and judge is not None:
-        if judge != JudgeConfig.from_model_config(model):
-            raise ValueError("裁判配置与生成模型快照不一致")
+    if enable_model and scoring_mode == "ragas" and judge is not None and judge != JudgeConfig.from_model_config(model):
+        raise ValueError("裁判配置与生成模型快照不一致")
     run_root = root / run_id
     run_root.mkdir(parents=True, exist_ok=False)
     started_at = datetime.now(timezone.utc).isoformat()
     plan = build_execution_plan(dataset, scenarios, run_id, scoring_mode)
     _write_json(run_root / "plan.json", plan.model_dump(mode="json"))
     if scoring_mode == "external":
-        return await _run_external_selected(
-            dataset,
-            scenarios,
-            run_id=run_id,
-            run_root=run_root,
-            enable_model=enable_model,
-            plan=plan,
-            started_at=started_at,
-            model=model,
-        )
+        return await _run_external_selected(dataset, scenarios, run_id=run_id, run_root=run_root, enable_model=enable_model, plan=plan, started_at=started_at, model=model)
     blocked: list[str] = []
     failed: list[str] = []
     completed: list[str] = []
     aggregate = RunAggregate()
-
     for scenario in scenarios:
         try:
-            artifact = await run_scenario(
-                dataset,
-                scenario,
-                run_id=run_id,
-                root=run_root,
-                enable_model=enable_model,
-                judge=judge,
-                judge_timeout=judge_timeout,
-                model=model,
-            )
+            artifact = await run_scenario(dataset, scenario, run_id=run_id, root=run_root, enable_model=enable_model, judge=judge, judge_timeout=judge_timeout, model=model)
             completed.append(scenario["scenario_id"])
             accumulate_artifact(aggregate, artifact)
         except ScenarioBlocked as error:
@@ -4520,96 +2293,30 @@ async def run_selected(
             if error.artifact is not None:
                 accumulate_artifact(aggregate, error.artifact)
         except Exception as error:
-            failed.append(sanitize_error_text(
-                f"{scenario['scenario_id']}: {type(error).__name__}: {error}"
-            ))
+            failed.append(sanitize_error_text(f"{scenario['scenario_id']}: {type(error).__name__}: {error}"))
             accumulate_partial(run_root / scenario["scenario_id"], aggregate)
     coverage = build_coverage(plan, aggregate, completed)
-    incomplete = aggregate.incomplete
-    context_gaps = aggregate.context_gaps
-    judge_evidence = aggregate.judge_evidence
-    judge_attempt_models = aggregate.judge_attempt_models
-    identity: dict[str, Any] = {
-        "run_id": run_id,
-        "purpose": "validation",
-        "dataset": {
-            "version": dataset.version,
-            "manifest_sha256": dataset.manifest_sha256,
-            "content_sha256": dataset.content_sha256,
-            "corpus_sha256": dataset.corpus_sha256,
-        },
-        "code": code_identity(),
-    }
-    missing: list[str] = []
-    if enable_model:
-        try:
-            identity["generation"] = generation_identity(model)
-        except Exception as error:
-            identity["generation_error"] = sanitize_error_text(
-                f"{type(error).__name__}: {error}"
-            )
-            missing.append("generation")
-        retrieval = retrieval_identity()
-        executed_index_identity(aggregate.search_records, retrieval)
-        identity["retrieval"] = retrieval
-        missing.extend(retrieval.get("missing", []))
-    else:
-        missing.extend(["generation", "retrieval"])
-    if judge_evidence:
-        try:
-            identity["judge"] = run_judge_identity(judge_evidence).model_dump(
-                mode="json"
-            )
-        except Exception as error:
-            identity["judge_error"] = sanitize_error_text(
-                f"{type(error).__name__}: {error}"
-            )
-            missing.append("judge")
-    else:
-        missing.append("judge")
-    generation_model = None
-    if "generation" in identity:
-        generation_model = json.loads(identity["generation"]["model"]).get("model")
-    attempt_fields, attempt_missing = judge_attempt_identity(
-        judge_attempt_models, generation_model, identity.get("judge", {}).get("model")
+    identity = _build_run_identity(
+        dataset, run_id, enable_model=enable_model, model=model, search_records=aggregate.search_records,
+        scoring_mode="ragas", judge_evidence=aggregate.judge_evidence, judge_attempt_models=aggregate.judge_attempt_models,
+        incomplete=aggregate.incomplete,
     )
-    identity.update(attempt_fields)
-    missing.extend(attempt_missing)
-    # 全部身份诊断完成后一次性生成缺失清单：后续登记的冲突同样进入 missing 与 incomplete。
-    identity["missing"] = sorted(set(missing))
-    incomplete.extend(f"identity:{name}" for name in identity["missing"])
-    identity["incomplete"] = sorted(set(incomplete))
-    identity["status"] = "complete" if not incomplete else "incomplete"
     summary = RunSummary(
-        run_id=run_id,
-        purpose="validation",
-        dataset=dataset.identity(),
-        identity=identity,
-        coverage=coverage,
-        scenarios=completed,
-        blocked=blocked,
-        failed=failed,
-        incomplete=sorted(set(incomplete)),
-        context_gaps=sorted(set(context_gaps)),
-        started_at=started_at,
-        finished_at=datetime.now(timezone.utc).isoformat(),
-        scoring_mode="ragas",
-        protocol_version=RAGAS_PROTOCOL_VERSION,
+        run_id=run_id, purpose="validation", dataset=dataset.identity(), identity=identity, coverage=coverage,
+        scenarios=completed, blocked=blocked, failed=failed, incomplete=sorted(set(aggregate.incomplete)),
+        context_gaps=sorted(set(aggregate.context_gaps)), started_at=started_at,
+        finished_at=datetime.now(timezone.utc).isoformat(), scoring_mode="ragas", protocol_version=RAGAS_PROTOCOL_VERSION,
     )
     _write_json(run_root / "run.json", summary.model_dump(mode="json"))
     return summary
-
 
 def _dataset(version_dir: Path) -> EvaluationDataset:
     dataset = load_for_evaluation(version_dir)
     require_current_scenario_dataset(dataset)
     return dataset
 
-
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="冻结评测场景运行器：默认只校验并展示执行计划，不读取密钥、不外呼模型。"
-    )
+    parser = argparse.ArgumentParser(description="冻结评测场景运行器：默认只校验并展示执行计划，不读取密钥、不外呼模型。")
     parser.add_argument("--version-dir", type=Path, default=DEFAULT_VERSION_DIR)
     parser.add_argument("--root", type=Path, default=SCENARIO_ROOT)
     parser.add_argument("--run-id", default=None)
@@ -4617,15 +2324,9 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--enable-model", action="store_true")
     parser.add_argument("--judge-timeout", type=float, default=DEFAULT_JUDGE_TIMEOUT)
-    parser.add_argument(
-        "--scoring-mode",
-        choices=("ragas", "external"),
-        default="ragas",
-        help="ragas 为本地 Ragas 评分；external 只执行确定性断言并等待外部评分",
-    )
+    parser.add_argument("--scoring-mode", choices=("ragas", "external"), default="ragas", help="ragas 为本地 Ragas 评分；external 只执行确定性断言并等待外部评分")
     parser.add_argument("--list", action="store_true")
     return parser.parse_args(argv)
-
 
 def main(argv: Sequence[str] | None = None) -> int:
     load_dotenv(BACKEND / ".env", override=False)
@@ -4633,62 +2334,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     dataset = _dataset(args.version_dir)
     if args.list:
         for scenario in dataset.scenarios:
-            plan = scenario_plan(scenario)
-            print(canonical_json(plan.model_dump(mode="json")))
+            print(canonical_json(scenario_plan(scenario).model_dump(mode="json")))
         return 0
     if args.scenario_id and args.all:
         raise SystemExit("--scenario-id 与 --all 不能同时使用")
-    scenario_ids = None if args.all or not args.scenario_id else args.scenario_id
-    scenarios = select_scenarios(dataset, scenario_ids)
-    run_id = args.run_id or (
-        datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8]
-    )
-    plan = build_execution_plan(dataset, scenarios, run_id, args.scoring_mode)
-    print(canonical_json(plan.model_dump(mode="json")))
+    scenarios = select_scenarios(dataset, None if args.all or not args.scenario_id else args.scenario_id)
+    run_id = args.run_id or f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:8]}"
+    print(canonical_json(build_execution_plan(dataset, scenarios, run_id, args.scoring_mode).model_dump(mode="json")))
     if not args.enable_model:
         print("未启用真实模型：仅加载、校验并展示执行计划。", file=sys.stderr)
         return 0
     model = load_model_config()
     if args.scoring_mode == "external":
-        summary = asyncio.run(run_selected(
-            dataset,
-            scenarios,
-            run_id=run_id,
-            root=args.root,
-            enable_model=True,
-            judge=None,
-            judge_timeout=None,
-            scoring_mode="external",
-            model=model,
-        ))
+        summary = asyncio.run(run_selected(dataset, scenarios, run_id=run_id, root=args.root, enable_model=True, judge=None, judge_timeout=None, scoring_mode="external", model=model))
         print(canonical_json(summary.model_dump(mode="json")))
-        return (
-            0 if summary.status == "awaiting_external_scoring" else 1
-        )
+        return 0 if summary.status == "awaiting_external_scoring" else 1
     timeout = validate_timeout(args.judge_timeout)
-    judge = JudgeConfig.from_model_config(model)
-    summary = asyncio.run(run_selected(
-        dataset,
-        scenarios,
-        run_id=run_id,
-        root=args.root,
-        enable_model=True,
-        judge=judge,
-        judge_timeout=timeout,
-        scoring_mode="ragas",
-        model=model,
-    ))
+    summary = asyncio.run(run_selected(dataset, scenarios, run_id=run_id, root=args.root, enable_model=True, judge=JudgeConfig.from_model_config(model), judge_timeout=timeout, scoring_mode="ragas", model=model))
     print(canonical_json(summary.model_dump(mode="json")))
-    if (
-        summary.blocked
-        or summary.failed
-        or summary.incomplete
-        or summary.coverage.observed_scenarios
-        != summary.coverage.expected_scenarios
-    ):
-        return 1
-    return 0
-
+    return 1 if (summary.blocked or summary.failed or summary.incomplete or summary.coverage.observed_scenarios != summary.coverage.expected_scenarios) else 0
 
 if __name__ == "__main__":
     raise SystemExit(main())

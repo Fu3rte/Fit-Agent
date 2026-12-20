@@ -4,27 +4,18 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from app.application.business.confirmation import ConfirmationService
-from app.application.business.coordination import ReplacementCoordinator
 from app.application.session.credentials import (
     CREDENTIAL_SAFE_MESSAGE,
     CredentialFilter,
 )
 from app.application.session.runtime import runs, runs_lock, session_gate, track
-from app.application.session.service import SessionService
-from app.domain.session.errors import (
-    CredentialDetected,
-    OperationExpired,
-    RunNotFound,
-    SessionConflict,
-    SessionNotFound,
-)
+from app.domain.session.errors import SessionConflict, SessionError
 from app.interfaces.http_api.contracts import CreateSessionRequest, PathUUID
 from app.interfaces.http_api.errors import (
     NO_STORE,
     check_workout_query,
     reject,
-    reject_operation_expired,
+    reject_session_error,
 )
 from app.interfaces.http_api.projections import (
     attachment_object,
@@ -38,211 +29,104 @@ from app.interfaces.http_api.projections import (
 )
 
 router = APIRouter()
-
-
+def _checked_json(payload, secrets, status_code: int = 200) -> JSONResponse:
+    if CredentialFilter(secrets).contains(payload):
+        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
+    return JSONResponse(payload, status_code=status_code, headers=NO_STORE)
 @router.post("/api/sessions")
 async def create_session(payload: CreateSessionRequest, request: Request):
-    service: SessionService = request.app.state.session_service
-    credentials = request.app.state.active_secrets()
     try:
-        created, session = await service.create_session_result(
-            str(payload.session_id), payload.title, credentials=credentials
-        )
-    except CredentialDetected:
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
+        created, session = await request.app.state.session_service.create_session_result(str(payload.session_id), payload.title, credentials=request.app.state.active_secrets())
     except SessionConflict:
         reject(409, "session_conflict", "会话标题冲突。")
+    except SessionError as exc:
+        reject_session_error(exc)
     return JSONResponse(session_object(session), status_code=201 if created else 200)
-
-
 @router.get("/api/sessions")
 async def list_sessions(request: Request):
-    guard = CredentialFilter(request.app.state.active_secrets())
-    sessions = await request.app.state.session_queries.list_sessions()
-    ordered = sorted(
-        sessions, key=lambda session: (session.updated_at, session.id), reverse=True
-    )
-    payload = {"sessions": [session_object(session) for session in ordered]}
-    if guard.contains(payload):
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
-
-
+    ordered = sorted(await request.app.state.session_queries.list_sessions(), key=lambda s: (s.updated_at, s.id), reverse=True)
+    return _checked_json({"sessions": [session_object(s) for s in ordered]}, request.app.state.active_secrets())
 async def drain_session_runs(session_id: str) -> None:
-    # 对目标会话的运行发出协作取消，等待执行任务与持久化收尾真正退出后返回。
     with runs_lock:
-        states = [
-            state for state in runs.values() if state.session_id == UUID(session_id)
-        ]
-    for state in states:
-        state.disconnect()
-    await asyncio.gather(*(state.task for state in states))
-
-
+        states = [s for s in runs.values() if s.session_id == UUID(session_id)]
+    for s in states:
+        s.disconnect()
+    await asyncio.gather(*(s.task for s in states))
 @router.delete("/api/sessions/{session_id}")
 async def delete_session(session_id: PathUUID, request: Request):
-    service: SessionService = request.app.state.session_service
-    replacements: ReplacementCoordinator = request.app.state.replacements
-    if CredentialFilter(request.app.state.active_secrets(session_id)).contains(session_id):
+    st = request.app.state
+    if CredentialFilter(st.active_secrets(session_id)).contains(session_id):
         reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-
     async def remove() -> None:
-        # 串行新运行受理并登记删除意图，等待目标执行与收尾退出后执行删除事务。
-        async with session_gate(session_id), replacements.register(session_id):
+        async with session_gate(session_id), st.replacements.register(session_id):
             await drain_session_runs(session_id)
-            await service.delete_session(session_id)
-
+            await st.session_service.delete_session(session_id)
     task = asyncio.get_running_loop().create_task(remove())
     track(task)
-    # 删除任务的生命周期独立于 HTTP 连接：断连取消不影响服务端继续完成删除。
     await asyncio.shield(task)
     return JSONResponse({"session_id": session_id, "deleted": True}, headers=NO_STORE)
-
-
 @router.get("/api/sessions/{session_id}/attachments/{attachment_id}")
 async def get_attachment(session_id: PathUUID, attachment_id: PathUUID, request: Request):
     check_workout_query(request, set())
-    credentials = request.app.state.active_secrets(session_id)
-    if CredentialFilter(credentials).contains({"session_id": session_id, "attachment_id": attachment_id}):
+    creds = request.app.state.active_secrets(session_id)
+    if CredentialFilter(creds).contains({"session_id": session_id, "attachment_id": attachment_id}):
         reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
     try:
-        metadata, text = await request.app.state.session_attachments.get_attachment_content(
-            session_id, attachment_id, credentials=credentials,
-        )
-    except SessionNotFound:
-        reject(404, "session_not_found", "会话不存在。")
-    except CredentialDetected:
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    payload = {**attachment_object(metadata), "text": text}
-    if CredentialFilter(credentials).contains(payload):
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    return JSONResponse(payload, headers=NO_STORE)
-
-
+        meta, text = await request.app.state.session_attachments.get_attachment_content(session_id, attachment_id, credentials=creds)
+    except SessionError as exc:
+        reject_session_error(exc)
+    return _checked_json({**attachment_object(meta), "text": text}, creds)
 @router.get("/api/sessions/{session_id}/history")
 async def get_history(session_id: PathUUID, request: Request):
     check_workout_query(request, set())
-    service = request.app.state.session_queries
-    confirmations: ConfirmationService = request.app.state.confirmations
-    database = request.app.state.database
-    guard = CredentialFilter(request.app.state.active_secrets(session_id))
-    # 消息、会话、运行、Steering 与确认扩展在同一数据库读取快照内取得：
-    # 会话与业务仓库共用同一 Database，同事务对当前 Task 可重入。
+    st, creds = request.app.state, request.app.state.active_secrets(session_id)
     try:
-        async with database.transaction_scope():
-            try:
-                history = await service.get_session_history(str(session_id))
-            except SessionNotFound:
-                reject(404, "session_not_found", "会话不存在。")
-            extension = await confirmations.history(str(session_id))
-    except SessionNotFound:
-        reject(404, "session_not_found", "会话不存在。")
-    # 投影前先检查完整原始记录：系统内容、隐藏块、签名、嵌套元数据、身份字段及确认结果与错误。
-    if guard.contains(
-        {
-            "session": history.session.model_dump(),
-            "entries": [entry.model_dump() for entry in history.entries],
-            "runs": [run.model_dump() for run in history.runs],
-            "steering": [item.model_dump() for item in history.steering],
-            "confirmations": [item.model_dump() for item in extension.confirmations],
-            "pending_proposals": [pending_reference(item) for item in extension.pending_proposals],
-        }
-    ):
+        async with st.database.transaction_scope():
+            history = await st.session_queries.get_session_history(str(session_id))
+            ext = await st.confirmations.history(str(session_id))
+    except SessionError as exc:
+        reject_session_error(exc)
+    if CredentialFilter(creds).contains({"session": history.session.model_dump(), "entries": [e.model_dump() for e in history.entries], "runs": [r.model_dump() for r in history.runs], "steering": [i.model_dump() for i in history.steering], "confirmations": [i.model_dump() for i in ext.confirmations], "pending_proposals": [pending_reference(i) for i in ext.pending_proposals]}):
         reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    payload = {
-        "session": session_object(history.session),
-        "entries": [history_entry(entry) for entry in history.entries],
-        "runs": [run_object(run) for run in history.runs],
-        "steering": [history_steering(item) for item in history.steering],
-        "confirmations": [confirmation_operation_object(item) for item in extension.confirmations],
-        "pending_proposals": [pending_reference(item) for item in extension.pending_proposals],
-    }
-    if guard.contains(payload):
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
-
-
+    return _checked_json({"session": session_object(history.session), "entries": [history_entry(e) for e in history.entries], "runs": [run_object(r) for r in history.runs], "steering": [history_steering(i) for i in history.steering], "confirmations": [confirmation_operation_object(i) for i in ext.confirmations], "pending_proposals": [pending_reference(i) for i in ext.pending_proposals]}, creds)
 @router.get("/api/sessions/{session_id}/operations/{operation_id}")
 async def get_operation(session_id: PathUUID, operation_id: PathUUID, request: Request):
     check_workout_query(request, set())
-    service = request.app.state.session_operations
+    st, creds = request.app.state, request.app.state.active_secrets(session_id)
     try:
-        outcome = await service.get_operation_outcome(session_id, operation_id)
-    except OperationExpired:
-        reject_operation_expired()
-    except SessionNotFound:
-        reject(404, "session_not_found", "会话不存在。")
-    guard = CredentialFilter(request.app.state.active_secrets(session_id))
-    if guard.contains({"session_id": session_id, "operation_id": operation_id, "outcome": outcome.model_dump() if outcome is not None else None}):
+        out = await st.session_operations.get_operation_outcome(session_id, operation_id)
+    except SessionError as exc:
+        reject_session_error(exc)
+    if CredentialFilter(creds).contains({"session_id": session_id, "operation_id": operation_id, "outcome": out.model_dump() if out is not None else None}):
         reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    payload = {
-        "operation_id": operation_id,
-        "session_id": session_id,
-        "accepted": outcome is not None,
-        "kind": outcome.operation.kind if outcome is not None else None,
-        "run": run_object(outcome.run) if outcome is not None else None,
-        "steering": steering_object(outcome.steering) if outcome is not None and outcome.steering is not None else None,
-    }
-    if guard.contains(payload):
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    return JSONResponse(payload, headers=NO_STORE)
-
-
+    return _checked_json({"operation_id": operation_id, "session_id": session_id, "accepted": out is not None, "kind": out.operation.kind if out is not None else None, "run": run_object(out.run) if out is not None else None, "steering": steering_object(out.steering) if out is not None and out.steering is not None else None}, creds)
 @router.get("/api/sessions/{session_id}/runs/{run_id}")
 async def get_run(session_id: PathUUID, run_id: PathUUID, request: Request):
     check_workout_query(request, set())
-    service = request.app.state.session_queries
+    st = request.app.state
     try:
-        await service.get_session(str(session_id))
-    except SessionNotFound:
-        reject(404, "session_not_found", "会话不存在。")
-    try:
-        run = await service.get_run(str(session_id), str(run_id))
-    except SessionNotFound:
-        reject(404, "run_not_found", "运行不存在。")
-    payload = run_object(run)
-    if CredentialFilter(request.app.state.active_secrets(session_id)).contains(payload):
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    return JSONResponse(payload, headers=NO_STORE)
-
-
+        await st.session_queries.get_session(str(session_id))
+        run = await st.session_queries.get_run(str(session_id), str(run_id))
+    except SessionError as exc:
+        reject_session_error(exc)
+    return _checked_json(run_object(run), st.active_secrets(session_id))
 @router.get("/api/sessions/{session_id}/runs")
 async def list_session_runs(session_id: PathUUID, request: Request):
     check_workout_query(request, set())
-    service = request.app.state.session_queries
-    guard = CredentialFilter(request.app.state.active_secrets(session_id))
+    st = request.app.state
     try:
-        stored = await service.list_runs(session_id)
-    except SessionNotFound:
-        reject(404, "session_not_found", "会话不存在。")
-    payload = {
-        "session_id": session_id,
-        "runs": [run_object(run) for run in stored],
-    }
-    if guard.contains(payload):
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
-
-
+        stored = await st.session_queries.list_runs(session_id)
+    except SessionError as exc:
+        reject_session_error(exc)
+    return _checked_json({"session_id": session_id, "runs": [run_object(r) for r in stored]}, st.active_secrets(session_id))
 @router.get("/api/sessions/{session_id}/runs/{run_id}/steering")
 async def list_run_steering(session_id: PathUUID, run_id: PathUUID, request: Request):
     check_workout_query(request, set())
-    service = request.app.state.session_queries
-    guard = CredentialFilter(request.app.state.active_secrets(session_id))
+    st, creds = request.app.state, request.app.state.active_secrets(session_id)
     try:
-        stored = await service.list_steering(session_id, run_id)
-    except RunNotFound:
-        reject(404, "run_not_found", "运行不存在。")
-    except SessionNotFound:
-        reject(404, "session_not_found", "会话不存在。")
-    # 投影前先检查完整原始记录：输入正文、内容块签名及嵌套元数据。
-    if guard.contains([item.model_dump() for item in stored]):
+        stored = await st.session_queries.list_steering(session_id, run_id)
+    except SessionError as exc:
+        reject_session_error(exc)
+    if CredentialFilter(creds).contains([i.model_dump() for i in stored]):
         reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    payload = {
-        "session_id": session_id,
-        "run_id": run_id,
-        "steering": [history_steering(item) for item in stored],
-    }
-    if guard.contains(payload):
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+    return _checked_json({"session_id": session_id, "run_id": run_id, "steering": [history_steering(i) for i in stored]}, creds)

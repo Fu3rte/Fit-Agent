@@ -21,14 +21,7 @@ async def get_provider():
 
 @router.put("/api/provider")
 async def put_provider(payload: ProviderWriteBody):
-    status = save_provider(
-        api=payload.api,
-        base_url=payload.base_url,
-        model=payload.model,
-        provider=payload.provider,
-        api_key=payload.api_key,
-    )
-    return JSONResponse(status.model_dump(), headers=NO_STORE)
+    return JSONResponse(save_provider(**payload.model_dump()).model_dump(), headers=NO_STORE)
 
 
 @router.delete("/api/provider")
@@ -38,11 +31,5 @@ async def delete_provider():
 
 @router.post("/api/provider/test")
 async def test_provider(payload: ProviderWriteBody):
-    result = await run_diagnostic(
-        api=payload.api,
-        base_url=payload.base_url,
-        model=payload.model,
-        provider=effective_provider(payload.api, payload.provider),
-        api_key=payload.api_key,
-    )
+    result = await run_diagnostic(api=payload.api, base_url=payload.base_url, model=payload.model, provider=effective_provider(payload.api, payload.provider), api_key=payload.api_key)
     return JSONResponse(result, headers=NO_STORE)

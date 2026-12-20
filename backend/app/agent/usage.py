@@ -4,10 +4,7 @@ from app.agent.message_context import convert_to_llm
 from app.ai.messages import AssistantMessage, Message, ToolResultMessage, Usage
 
 
-def summarize_usage(
-    messages: list[Message], *, compaction_usage: Sequence[Usage] = ()
-) -> Usage:
-    # 摘要请求用量保存在压缩检查点上，不通过消息正文，按调用方提供的真实用量计入一次。
+def summarize_usage(messages: list[Message], *, compaction_usage: Sequence[Usage] = ()) -> Usage:
     records: list[Usage] = list(compaction_usage)
     tool_ids: set[str] = set()
     for message in convert_to_llm(messages):
@@ -21,21 +18,10 @@ def summarize_usage(
             tool_ids.add(message.tool_call_id)
             if message.usage is not None:
                 records.append(message.usage)
-    totals = {
-        field: sum(getattr(usage, field) for usage in records)
-        for field in ("input", "output", "cache_read", "cache_write", "total_tokens")
-    }
+    totals: dict = {f: sum(getattr(u, f) for u in records) for f in ("input", "output", "cache_read", "cache_write", "total_tokens")}
     for field in ("reasoning", "cache_write_1h"):
-        reported = [
-            getattr(usage, field)
-            for usage in records
-            if field in usage.model_fields_set
-        ]
-        if reported:
+        if reported := [getattr(u, field) for u in records if field in u.model_fields_set]:
             totals[field] = sum(reported)
-    if records and all(usage.cost is not None for usage in records):
-        totals["cost"] = {
-            field: sum(getattr(usage.cost, field) for usage in records)
-            for field in ("input", "output", "cache_read", "cache_write", "total")
-        }
+    if records and all(u.cost is not None for u in records):
+        totals["cost"] = {f: sum(getattr(u.cost, f) for u in records) for f in ("input", "output", "cache_read", "cache_write", "total")}
     return Usage.model_validate(totals)

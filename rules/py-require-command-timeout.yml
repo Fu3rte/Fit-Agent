@@ -1,0 +1,19 @@
+id: py-require-command-timeout
+language: python
+severity: error
+message: "subprocess 调用必须显式指定 timeout 参数（0 < timeout <= 300s）；常驻进程可添加 `# timeout-exempt: daemon`。"
+rule:
+  kind: call
+  has:
+    field: function
+    regex: ^subprocess\.(run|call|check_call|check_output)$
+  not:
+    has:
+      field: arguments
+      stopBy: end
+      has:
+        kind: keyword_argument
+        stopBy: end
+        has:
+          field: name
+          regex: ^timeout$

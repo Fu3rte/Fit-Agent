@@ -74,7 +74,7 @@ async def recover(root: Path, phase: str) -> dict:
 
 def terminate_owned(process) -> None:
     if os.name == 'nt':
-        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], check=True, capture_output=True)
+        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], check=True, capture_output=True, timeout=30)
     else:
         process.kill()
     process.wait(timeout=15)
