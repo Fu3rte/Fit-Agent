@@ -12,8 +12,7 @@ from app.application.business.proposals import PendingProposalService
 from app.application.business.retrieval_conditions import evaluate_search_conditions
 from app.application.business.retrieval_runtime import ActionRetrievalRuntime
 from app.application.business.workouts import WorkoutService
-from app.application.health.runtime import MiHealthRuntime
-from app.application.health.service import HealthService
+from app.application.health.service import SleepSyncService
 from app.application.session.queries import SessionQueries
 from app.domain.business import models as bm
 from app.domain.business.repository import BusinessRepository
@@ -24,12 +23,12 @@ class BusinessService:
         self, repository: BusinessRepository, catalog: Catalog, sessions: SessionQueries,
         replacements: ReplacementCoordinator, retrieval: ActionRetrievalRuntime | None = None,
         search_observer: Callable[[rr.SearchObservation], None] | None = None,
-        health: HealthService | None = None,
+        health: SleepSyncService | None = None,
     ) -> None:
         self._catalog, self._search_observer = catalog, search_observer
         self._retrieval = retrieval if retrieval is not None else ActionRetrievalRuntime()
         self._mappings = retrieval_text.load_mappings()
-        self.health = health if health is not None else HealthService(MiHealthRuntime())
+        self.health = health if health is not None else SleepSyncService()
         self.profile = ProfileService(repository, catalog, sessions, replacements)
         self.plans = PlanService(repository, catalog, sessions, replacements)
         self.workouts = WorkoutService(repository, catalog, sessions, replacements)

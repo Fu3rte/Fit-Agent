@@ -1,204 +1,344 @@
 import json
-import math
 import os
-from collections.abc import Callable
+from collections.abc import Iterable
 from pathlib import Path
 from threading import RLock
-from typing import Literal, TypeVar
+from typing import Any, TypeVar
 
-from pydantic import (
-    AnyHttpUrl,
-    BaseModel,
-    ConfigDict,
-    Field,
-    TypeAdapter,
-    ValidationError,
-    create_model,
-    field_validator,
-)
+from cryptography.fernet import Fernet, InvalidToken
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
-MI_HEALTH_FILE, MI_HEALTH_AUTH_FILE, MI_HEALTH_JOURNAL_FILE = "mi_health.json", "mi_health_auth.json", "mi_health.journal"
-ENV_BASE_URL, ENV_API_KEY = "FIT_AGENT_MI_HEALTH_BASE_URL", "FIT_AGENT_MI_HEALTH_API_KEY"
-ENV_TIMEOUT_SECONDS, ENV_CACHE_TTL_SECONDS, ENV_ENABLED = "FIT_AGENT_MI_HEALTH_TIMEOUT_SECONDS", "FIT_AGENT_MI_HEALTH_CACHE_TTL_SECONDS", "FIT_AGENT_MI_HEALTH_ENABLED"
-DEFAULT_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS = 8.0, 1.0, 25.0
-DEFAULT_CACHE_TTL_SECONDS, MIN_CACHE_TTL_SECONDS, MAX_CACHE_TTL_SECONDS = 60, 0, 600
-_ENV_FALSE, _ENV_TRUE, _HTTP_URL, _LOCK = {"0", "false", "no"}, {"1", "true", "yes"}, TypeAdapter(AnyHttpUrl), RLock()
-_T, _ModelT = TypeVar("_T"), TypeVar("_ModelT", bound=BaseModel)
+CONFIG_FILE = "mi_band.json"
+AUTH_FILE = "mi_band_auth.json"
+KEY_FILE = "mi_band.key"
+JOURNAL_FILE = "mi_band.journal"
+SLEEP_CACHE_FILE = "mi_sleep_cache.json"
+
+_LOCK = RLock()
+_MIN_SECRET_LEN = 12
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
+
 
 class HealthConfigError(Exception):
     pass
-class HealthNotConfigured(Exception):
-    pass
-def validate_health_base_url(value: str) -> str:
-    stripped = value.strip().rstrip("/") if isinstance(value, str) else ""
-    if not stripped:
-        raise ValueError("base_url 必须包含非空白内容")
-    _HTTP_URL.validate_python(stripped)
-    return stripped
-def _check_timeout(v: float) -> float:
-    if not math.isfinite(v) or not (MIN_TIMEOUT_SECONDS <= v <= MAX_TIMEOUT_SECONDS):
-        raise ValueError(f"timeout_seconds 必须是 {MIN_TIMEOUT_SECONDS} 到 {MAX_TIMEOUT_SECONDS} 之间的有限数字")
-    return float(v)
-def _check_api_key(v: str | None) -> str | None:
-    if v is None:
+
+
+def validate_region(region: str) -> str:
+    if not isinstance(region, str):
+        raise HealthConfigError("region 必须是字符串")
+    normalized = region.strip().lower()
+    if not normalized:
+        return "cn"
+    compact = normalized.replace("-", "")
+    if not compact or not (compact.isascii() and compact.isalnum()):
+        raise HealthConfigError(f"不合法的 region: {region}")
+    return normalized
+
+
+def mask_user_id(user_id: str) -> str:
+    cleaned = user_id.strip()
+    if len(cleaned) > 5:
+        return f"{cleaned[:3]}{'*' * (len(cleaned) - 5)}{cleaned[-2:]}"
+    if len(cleaned) == 5:
+        return f"{cleaned[:1]}***"
+    return "***"
+
+
+class WearableConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool = False
+    region: str = "cn"
+
+    @field_validator("region")
+    @classmethod
+    def check_region(cls, v: str) -> str:
+        try:
+            return validate_region(v)
+        except HealthConfigError as error:
+            raise ValueError(str(error)) from error
+
+
+class StoredXiaomiCredentials(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    user_id: str
+    pass_token: str = Field(repr=False)
+    region: str = "cn"
+
+    @field_validator("user_id", "pass_token")
+    @classmethod
+    def check_nonblank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("字段必须包含非空白内容")
+        return v
+
+    @field_validator("region")
+    @classmethod
+    def check_region(cls, v: str) -> str:
+        try:
+            return validate_region(v)
+        except HealthConfigError as error:
+            raise ValueError(str(error)) from error
+
+
+class StoredSleepCache(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    last_synced_at: str | None = None
+    records: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def config_path() -> Path:
+    return DATA_ROOT / CONFIG_FILE
+
+
+def auth_path() -> Path:
+    return DATA_ROOT / AUTH_FILE
+
+
+def key_path() -> Path:
+    return DATA_ROOT / KEY_FILE
+
+
+def journal_path() -> Path:
+    return DATA_ROOT / JOURNAL_FILE
+
+
+def sleep_cache_path() -> Path:
+    return DATA_ROOT / SLEEP_CACHE_FILE
+
+
+def _dump(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False, allow_nan=False)
+
+
+def _read_text(path: Path) -> str | None:
+    if not path.exists():
         return None
-    stripped = v.strip()
-    if not stripped:
-        raise ValueError("api_key 必须包含非空白内容")
-    return stripped
-class StoredHealthSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    base_url: str
-    enabled: bool = True
-    timeout_seconds: float = Field(default=DEFAULT_TIMEOUT_SECONDS, ge=MIN_TIMEOUT_SECONDS, le=MAX_TIMEOUT_SECONDS, allow_inf_nan=False)
-    cache_ttl_seconds: int = Field(default=DEFAULT_CACHE_TTL_SECONDS, ge=MIN_CACHE_TTL_SECONDS, le=MAX_CACHE_TTL_SECONDS)
-    _v_url = field_validator("base_url")(validate_health_base_url)
-    _v_to = field_validator("timeout_seconds")(_check_timeout)
-class StoredHealthAuth(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    api_key: str | None
-    _v_key = field_validator("api_key")(_check_api_key)
-HealthConfig = create_model(
-    "HealthConfig", __config__=ConfigDict(hide_input_in_errors=True),
-    base_url=(str, ...), enabled=(bool, ...), timeout_seconds=(float, ...),
-    cache_ttl_seconds=(int, ...), api_key=(str | None, Field(default=None, repr=False)),
-)
-HealthConfigStatus = create_model(
-    "HealthConfigStatus", configured=(bool, False), source=(Literal["file", "env", "none"], "none"),
-    base_url=(str | None, None), enabled=(bool, False), timeout_seconds=(float, DEFAULT_TIMEOUT_SECONDS),
-    cache_ttl_seconds=(int, DEFAULT_CACHE_TTL_SECONDS), has_api_key=(bool, False), api_key_preview=(str | None, None),
-)
-def mi_health_path() -> Path: return DATA_ROOT / MI_HEALTH_FILE
-def mi_health_auth_path() -> Path: return DATA_ROOT / MI_HEALTH_AUTH_FILE
-def mi_health_journal_path() -> Path: return DATA_ROOT / MI_HEALTH_JOURNAL_FILE
-def mi_health_paths() -> tuple[Path, Path, Path]: return mi_health_path(), mi_health_auth_path(), mi_health_journal_path()
-def _mask_api_key(k: str | None) -> str | None: return None if not k else (f"{k[:4]}...{k[-3:]}" if len(k) >= 10 else "***")
-def _dump(payload) -> str: return json.dumps(payload, ensure_ascii=False, allow_nan=False)
-def _io(action: str, path: Path, fn: Callable[[], _T]) -> _T:
     try:
-        return fn()
+        return path.read_text(encoding="utf-8")
     except OSError as error:
-        raise HealthConfigError(f"{action}配置文件失败: {path.name}") from error
-def _read_text(path: Path) -> str | None: return _io("读取", path, lambda: path.read_text(encoding="utf-8")) if path.exists() else None
-def _load_stored(path: Path, model: type[_ModelT]) -> _ModelT | None:
+        raise HealthConfigError(f"读取配置文件失败: {path.name}") from error
+
+
+def _read_bytes(path: Path) -> bytes | None:
+    if not path.exists():
+        return None
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise HealthConfigError(f"读取配置文件失败: {path.name}") from error
+
+
+def _load_model(path: Path, model_cls: type[_ModelT]) -> _ModelT | None:
     text = _read_text(path)
     if text is None:
         return None
     try:
-        return model.model_validate(json.loads(text))
+        return model_cls.model_validate(json.loads(text))
     except (json.JSONDecodeError, ValidationError) as error:
         raise HealthConfigError(f"{path.name} 内容不合法") from error
-def _stored_settings() -> StoredHealthSettings | None: return _load_stored(mi_health_path(), StoredHealthSettings)
-def _stored_api_key() -> str | None: return a.api_key if (a := _load_stored(mi_health_auth_path(), StoredHealthAuth)) else None
-def _stage(path: Path, text: str) -> Path:
-    tmp = path.with_name(path.name + ".tmp")
-    _io("写入", path, lambda: (path.parent.mkdir(parents=True, exist_ok=True), tmp.write_text(text, encoding="utf-8"), os.chmod(tmp, 0o600)))
+
+
+def _stage_bytes(path: Path, data: bytes) -> Path:
+    tmp = path.with_name(f"{path.name}.tmp")
+    fd: int | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # 创建 0o600 临时文件，避免凭据与密钥短暂暴露为全局可读。
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            fd = None
+            handle.write(data)
+        os.chmod(tmp, 0o600)
+    except OSError as error:
+        if fd is not None:
+            os.close(fd)
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise HealthConfigError(f"写入配置文件失败: {path.name}") from error
     return tmp
-def _replace(staged: Path, path: Path) -> None: _io("写入", path, lambda: os.replace(staged, path))
-def _write(path: Path, text: str | None) -> None:
+
+
+def _replace(staged: Path, path: Path) -> None:
+    try:
+        os.replace(staged, path)
+    except OSError as error:
+        if staged.exists():
+            try:
+                staged.unlink()
+            except OSError:
+                pass
+        raise HealthConfigError(f"写入配置文件失败: {path.name}") from error
+
+
+def _write_text(path: Path, text: str | None) -> None:
     if text is not None:
-        _replace(_stage(path, text), path)
+        _replace(_stage_bytes(path, text.encode("utf-8")), path)
     elif path.exists():
-        _io("写入", path, path.unlink)
+        try:
+            path.unlink()
+        except OSError as error:
+            raise HealthConfigError(f"删除配置文件失败: {path.name}") from error
+
+
 def _recover() -> None:
-    jf = mi_health_journal_path()
+    jf = journal_path()
     text = _read_text(jf)
     if text is None:
         return
     try:
         prev = json.loads(text)
-        settings, auth = prev["settings"], prev["auth"]
-    except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise HealthConfigError("Mi-Health-Pro 配置提交日志损坏") from error
-    if (settings is not None and not isinstance(settings, str)) or (auth is not None and not isinstance(auth, str)):
-        raise HealthConfigError("Mi-Health-Pro 配置提交日志损坏")
-    _write(mi_health_path(), settings)
-    _write(mi_health_auth_path(), auth)
-    _write(jf, None)
-def _parse_bool(raw: str) -> bool:
-    norm = raw.lower()
-    if norm in _ENV_FALSE | _ENV_TRUE:
-        return norm in _ENV_TRUE
-    raise ValueError(raw)
-def _env_value(name: str, parse: Callable[[str], _T], default: _T, *, lo: float | None = None, hi: float | None = None) -> _T:
-    raw = os.getenv(name)
-    if not (raw and raw.strip()):
-        return default
+    except json.JSONDecodeError as error:
+        raise HealthConfigError("手环配置提交日志损坏") from error
+    if not isinstance(prev, dict) or not set(prev).issubset({"auth", "cache"}):
+        raise HealthConfigError("手环配置提交日志损坏")
+    for key, target in (("auth", auth_path()), ("cache", sleep_cache_path())):
+        if key not in prev:
+            continue
+        val = prev[key]
+        if val is not None and not isinstance(val, str):
+            raise HealthConfigError("手环配置提交日志损坏")
+        _write_text(target, val)
+    _write_text(jf, None)
+
+
+def _ensure_fernet_key() -> bytes:
+    kp = key_path()
+    existing = _read_bytes(kp)
+    if existing is not None:
+        return existing.strip()
+    key = Fernet.generate_key()
+    _replace(_stage_bytes(kp, key), kp)
+    return key
+
+
+def _build_fernet(key: bytes) -> Fernet:
     try:
-        val = parse(raw.strip())
-    except ValueError as error:
-        raise HealthConfigError(f"环境变量 {name} 不合法") from error
-    if isinstance(val, (int, float)) and lo is not None and hi is not None and (not math.isfinite(val) or not (lo <= val <= hi)):
-        raise HealthConfigError(f"环境变量 {name} 必须在 {lo} 到 {hi} 之间")
-    return val
-def _env_api_key() -> str | None: return (r.strip() or None) if (r := os.getenv(ENV_API_KEY)) is not None else None
-def _load_env_config() -> tuple[StoredHealthSettings, str | None] | None:
-    raw_url = os.getenv(ENV_BASE_URL)
-    if not (raw_url and raw_url.strip()):
-        return None
-    try:
-        settings = StoredHealthSettings(
-            base_url=raw_url, enabled=_env_value(ENV_ENABLED, _parse_bool, True),
-            timeout_seconds=_env_value(ENV_TIMEOUT_SECONDS, float, DEFAULT_TIMEOUT_SECONDS, lo=MIN_TIMEOUT_SECONDS, hi=MAX_TIMEOUT_SECONDS),
-            cache_ttl_seconds=_env_value(ENV_CACHE_TTL_SECONDS, int, DEFAULT_CACHE_TTL_SECONDS, lo=MIN_CACHE_TTL_SECONDS, hi=MAX_CACHE_TTL_SECONDS),
-        )
-    except ValidationError as error:
-        raise HealthConfigError(f"环境变量 {ENV_BASE_URL} 不合法") from error
-    return settings, _env_api_key()
-def _resolve_raw() -> tuple[StoredHealthSettings, str | None, Literal["file", "env"]] | None:
-    _recover()
-    if (s := _stored_settings()) is not None:
-        return s, _stored_api_key(), "file"
-    return (e[0], e[1], "env") if (e := _load_env_config()) is not None else None
-def _status(s: StoredHealthSettings, k: str | None, *, source: Literal["file", "env"]) -> HealthConfigStatus:
-    return HealthConfigStatus(
-        configured=True, source=source, base_url=s.base_url, enabled=s.enabled,
-        timeout_seconds=s.timeout_seconds, cache_ttl_seconds=s.cache_ttl_seconds,
-        has_api_key=bool(k), api_key_preview=_mask_api_key(k),
+        return Fernet(key)
+    except (ValueError, TypeError) as error:
+        raise HealthConfigError("mi_band.key 内容不合法") from error
+
+
+def load_wearable_config() -> WearableConfig:
+    with _LOCK:
+        loaded = _load_model(config_path(), WearableConfig)
+        return WearableConfig(enabled=False, region="cn") if loaded is None else loaded
+
+
+def save_wearable_config(*, enabled: bool, region: str = "cn") -> WearableConfig:
+    cfg = WearableConfig(enabled=enabled, region=validate_region(region))
+    with _LOCK:
+        _write_text(config_path(), _dump(cfg.model_dump()))
+    return cfg
+
+
+def load_xiaomi_credentials() -> StoredXiaomiCredentials | None:
+    with _LOCK:
+        _recover()
+        ap, kp = auth_path(), key_path()
+        if not ap.exists() or not kp.exists():
+            return None
+        auth_text = _read_text(ap)
+        if auth_text is None:
+            return None
+        try:
+            wrapper = json.loads(auth_text)
+        except json.JSONDecodeError as error:
+            raise HealthConfigError(f"{ap.name} 内容不合法") from error
+        if not isinstance(wrapper, dict) or not isinstance(wrapper.get("encrypted"), str) or not wrapper["encrypted"]:
+            raise HealthConfigError(f"{ap.name} 内容不合法")
+        key_raw = _read_bytes(kp)
+        if key_raw is None:
+            return None
+        fernet = _build_fernet(key_raw.strip())
+        try:
+            plaintext = fernet.decrypt(wrapper["encrypted"].encode("ascii"))
+            payload = json.loads(plaintext.decode("utf-8"))
+            return StoredXiaomiCredentials.model_validate(payload)
+        except (InvalidToken, UnicodeEncodeError, UnicodeDecodeError, json.JSONDecodeError, ValidationError, ValueError) as error:
+            raise HealthConfigError("小米凭据解密或校验失败") from error
+
+
+def save_xiaomi_credentials(*, user_id: str, pass_token: str, region: str = "cn") -> None:
+    creds = StoredXiaomiCredentials(
+        user_id=user_id,
+        pass_token=pass_token,
+        region=validate_region(region),
     )
-def _commit_journaled(sf: Path, af: Path, jf: Path, apply: Callable[[], None]) -> None:
-    _write(jf, _dump({"settings": _read_text(sf), "auth": _read_text(af)}))
+    with _LOCK:
+        _recover()
+        key = _ensure_fernet_key()
+        token = _build_fernet(key).encrypt(_dump(creds.model_dump()).encode("utf-8")).decode("ascii")
+        ap, jf = auth_path(), journal_path()
+        prev = {"auth": _read_text(ap)}
+        staged = _stage_bytes(ap, _dump({"encrypted": token}).encode("utf-8"))
+        # journaled atomic replace，确保中断后可通过 _recover 回滚。
+        _write_text(jf, _dump(prev))
+        try:
+            _replace(staged, ap)
+        except HealthConfigError:
+            _recover()
+            raise
+        _write_text(jf, None)
+
+
+def clear_xiaomi_credentials() -> None:
+    with _LOCK:
+        _recover()
+        ap, cp, jf = auth_path(), sleep_cache_path(), journal_path()
+        prev_auth, prev_cache = _read_text(ap), _read_text(cp)
+        if prev_auth is None and prev_cache is None:
+            return
+        prev = {"auth": prev_auth, "cache": prev_cache}
+        _write_text(jf, _dump(prev))
+        try:
+            _write_text(ap, None)
+            _write_text(cp, None)
+        except HealthConfigError:
+            _recover()
+            raise
+        _write_text(jf, None)
+
+
+def load_sleep_cache() -> StoredSleepCache:
+    with _LOCK:
+        _recover()
+        loaded = _load_model(sleep_cache_path(), StoredSleepCache)
+        return StoredSleepCache() if loaded is None else loaded
+
+
+def save_sleep_cache(cache: StoredSleepCache) -> None:
+    payload = cache.model_dump(mode="json")
+    with _LOCK:
+        _recover()
+        _write_text(sleep_cache_path(), _dump(payload))
+
+
+def wearable_secrets(runtime_secrets: Iterable[str] = ()) -> tuple[str, ...]:
+    candidates: list[str] = []
     try:
-        apply()
+        kp = key_path()
+        if kp.exists():
+            raw = _read_bytes(kp)
+            if raw is not None:
+                candidates.append(raw.decode("utf-8", errors="ignore").strip())
     except HealthConfigError:
-        _recover()
-        raise
-    _write(jf, None)
-def load_health_config_status() -> HealthConfigStatus:
-    with _LOCK:
-        return HealthConfigStatus() if (r := _resolve_raw()) is None else _status(r[0], r[1], source=r[2])
-def saved_health_api_key() -> str | None:
-    with _LOCK:
-        _recover()
-        return _stored_api_key() if mi_health_auth_path().exists() else _env_api_key()
-def load_health_config() -> HealthConfig:
-    with _LOCK:
-        if (r := _resolve_raw()) is None:
-            raise HealthNotConfigured("尚未配置 Mi-Health-Pro 服务")
-        s, k, _ = r
-        if not s.enabled:
-            raise HealthNotConfigured("Mi-Health-Pro 服务已禁用")
-        return HealthConfig(base_url=s.base_url, enabled=s.enabled, timeout_seconds=s.timeout_seconds, cache_ttl_seconds=s.cache_ttl_seconds, api_key=k)
-def save_health_config(
-    *, base_url: str, enabled: bool = True, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
-    cache_ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS, api_key: str | None = None, keep_existing_api_key: bool = False,
-) -> HealthConfigStatus:
-    s = StoredHealthSettings(base_url=base_url, enabled=enabled, timeout_seconds=timeout_seconds, cache_ttl_seconds=cache_ttl_seconds)
-    if api_key is not None:
-        StoredHealthAuth(api_key=api_key)
-    with _LOCK:
-        _recover()
-        auth = StoredHealthAuth(api_key=_stored_api_key() if keep_existing_api_key and api_key is None else api_key)
-        sf, af, jf = mi_health_paths()
-        ss, sa = _stage(sf, _dump(s.model_dump())), _stage(af, _dump(auth.model_dump()))
-        _commit_journaled(sf, af, jf, lambda: (_replace(ss, sf), _replace(sa, af)))
-    return _status(s, auth.api_key, source="file")
-def clear_health_config() -> HealthConfigStatus:
-    with _LOCK:
-        _recover()
-        _stored_settings()
-        _stored_api_key()
-        sf, af, jf = mi_health_paths()
-        _commit_journaled(sf, af, jf, lambda: (_write(sf, None), _write(af, None)))
-    return HealthConfigStatus()
+        pass
+    try:
+        creds = load_xiaomi_credentials()
+        if creds is not None:
+            candidates.append(creds.pass_token)
+    except HealthConfigError:
+        pass
+    candidates.extend(runtime_secrets)
+    seen: list[str] = []
+    seen_set: set[str] = set()
+    # 仅注册长度 >= 12 的密钥值，避免短 user_id 触发 CredentialFilter 误杀。
+    for item in candidates:
+        if isinstance(item, str) and len(item) >= _MIN_SECRET_LEN and item not in seen_set:
+            seen_set.add(item)
+            seen.append(item)
+    return tuple(seen)

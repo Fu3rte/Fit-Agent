@@ -1,114 +1,114 @@
-from typing import Any, Literal
+from typing import Never
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
-from app.application.health.models import HealthUpstreamError
-from app.application.session.credentials import (
-    CREDENTIAL_SAFE_MESSAGE,
-    CredentialFilter,
-)
-from app.health_config import (
-    HealthConfigError,
-    HealthNotConfigured,
-    clear_health_config,
-    load_health_config_status,
-    save_health_config,
-    saved_health_api_key,
-)
-from app.interfaces.http_api.errors import NO_STORE, check_workout_query, reject
+from app.application.health.service import HealthServiceError, SleepSyncService
+from app.health_config import HealthConfigError
 
-router = APIRouter()
-class _HealthBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-class HealthConfigWriteBody(_HealthBody):
-    base_url: str
-    enabled: bool = True
-    timeout_seconds: float = 8.0
-    cache_ttl_seconds: int = 60
-    api_key: str | None = None
-    keep_existing_api_key: bool = False
-class HealthConfigTestBody(_HealthBody):
-    base_url: str
-    api_key: str | None = None
-    timeout_seconds: float = 8.0
-    use_saved_api_key: bool = False
-class HealthSyncRequestBody(_HealthBody):
-    data_types: list[str] | None = None
-    mode: Literal["incremental", "backfill", "full"] = "incremental"
-    start_date: str | None = None
-    end_date: str | None = None
-def _json(payload: Any, request: Request, status_code: int = 200) -> JSONResponse:
-    if CredentialFilter(request.app.state.active_secrets()).contains(payload):
-        reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
-    return JSONResponse(payload, status_code=status_code, headers=NO_STORE)
-def _error_response(exc: Exception, request: Request) -> JSONResponse:
-    if isinstance(exc, HealthNotConfigured):
-        return JSONResponse({"detail": {"code": "health_not_configured", "message": "尚未配置或启用 Mi Health Pro。"}}, status_code=409, headers=NO_STORE)
+router = APIRouter(prefix="/api/health-sync", tags=["health-sync"])
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+class WearableConfigWriteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+    region: str | None = None
+
+
+def _svc(request: Request) -> SleepSyncService:
+    svc = getattr(request.app.state, "health", None)
+    if svc is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "wearable_unavailable", "message": "手环同步服务未初始化。"},
+            headers=NO_STORE,
+        )
+    return svc
+
+
+def _json(data: BaseModel) -> JSONResponse:
+    return JSONResponse(content=data.model_dump(mode="json"), headers=NO_STORE)
+
+
+def _handle(exc: Exception) -> Never:
+    if isinstance(exc, HealthServiceError):
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+            headers=NO_STORE,
+        ) from exc
     if isinstance(exc, HealthConfigError):
-        return _json({"detail": {"code": "health_config_error", "message": str(exc)}}, request, status_code=422)
-    if isinstance(exc, HealthUpstreamError):
-        return _json({"detail": exc.detail()}, request, status_code=exc.http_status)
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "wearable_config_error", "message": str(exc)},
+            headers=NO_STORE,
+        ) from exc
     raise exc
-async def _call(request: Request, coro):
+
+
+@router.get("/status")
+async def get_status(request: Request) -> JSONResponse:
     try:
-        res = await coro
-    except (HealthNotConfigured, HealthConfigError, HealthUpstreamError) as exc:
-        return _error_response(exc, request)
-    return _json(res.model_dump() if hasattr(res, "model_dump") else res, request)
-@router.get("/api/health-sync/config")
-async def get_health_config(request: Request):
-    check_workout_query(request, set())
+        return _json(_svc(request).get_status())
+    except (HealthServiceError, HealthConfigError) as exc:
+        _handle(exc)
+
+
+@router.put("/config")
+async def put_config(body: WearableConfigWriteBody, request: Request) -> JSONResponse:
     try:
-        return _json(load_health_config_status().model_dump(), request)
-    except HealthConfigError as exc:
-        return _error_response(exc, request)
-@router.put("/api/health-sync/config")
-async def put_health_config(payload: HealthConfigWriteBody, request: Request):
+        return _json(await _svc(request).set_enabled(body.enabled, body.region))
+    except (HealthServiceError, HealthConfigError) as exc:
+        _handle(exc)
+
+
+@router.post("/qr/start")
+async def start_qr(request: Request) -> JSONResponse:
     try:
-        status = save_health_config(**payload.model_dump())
-    except (ValidationError, ValueError):
-        return JSONResponse({"detail": {"code": "health_invalid_request", "message": "配置参数不合法，请检查服务地址、超时时间、缓存时长和 API Key。"}}, status_code=422, headers=NO_STORE)
-    except HealthConfigError as exc:
-        return _error_response(exc, request)
-    await request.app.state.mi_health.reconfigure()
-    return _json(status.model_dump(), request)
-@router.delete("/api/health-sync/config")
-async def delete_health_config(request: Request):
+        return _json(await _svc(request).start_qr())
+    except (HealthServiceError, HealthConfigError) as exc:
+        _handle(exc)
+
+
+@router.get("/qr/poll")
+async def poll_qr(
+    request: Request,
+    token: str = Query(min_length=1, max_length=256),
+) -> JSONResponse:
     try:
-        status = clear_health_config()
-    except HealthConfigError as exc:
-        return _error_response(exc, request)
-    await request.app.state.mi_health.reconfigure()
-    return _json(status.model_dump(), request)
-@router.post("/api/health-sync/config/test")
-async def test_health_config(payload: HealthConfigTestBody, request: Request):
+        return _json(await _svc(request).poll_qr(token))
+    except (HealthServiceError, HealthConfigError) as exc:
+        _handle(exc)
+
+
+@router.post("/disconnect")
+async def disconnect(request: Request) -> JSONResponse:
     try:
-        api_key = saved_health_api_key() if payload.use_saved_api_key and payload.api_key is None else payload.api_key
-    except HealthConfigError as exc:
-        return _error_response(exc, request)
-    return _json((await request.app.state.health.test_connection(base_url=payload.base_url, api_key=api_key, timeout_seconds=payload.timeout_seconds)).model_dump(), request)
-@router.get("/api/health-sync/dashboard")
-async def get_health_dashboard(request: Request, date: str | None = None, days: int = Query(default=7, ge=1, le=90), trend_metric: str = "steps"):
-    check_workout_query(request, {"date", "days", "trend_metric"})
-    return await _call(request, request.app.state.health.get_dashboard(target_date=date, days=days, trend_metric=trend_metric))
-@router.get("/api/health-sync/trends")
-async def get_health_trends(request: Request, metric: str = "steps", start: str | None = None, end: str | None = None, granularity: Literal["day", "week", "month"] = "day"):
-    check_workout_query(request, {"metric", "start", "end", "granularity"})
-    return await _call(request, request.app.state.health.get_trends(metric, start=start, end=end, granularity=granularity))
-@router.get("/api/health-sync/workouts")
-async def get_health_workouts(request: Request, start: str | None = None, end: str | None = None):
-    check_workout_query(request, {"start", "end"})
-    return await _call(request, request.app.state.health.get_workouts(start=start, end=end))
-@router.get("/api/health-sync/status")
-async def get_health_status(request: Request):
-    check_workout_query(request, set())
-    return await _call(request, request.app.state.health.get_status())
-@router.post("/api/health-sync/sync")
-async def post_health_sync(payload: HealthSyncRequestBody, request: Request):
-    return await _call(request, request.app.state.health.trigger_sync(**payload.model_dump()))
-@router.get("/api/health-sync/perf")
-async def get_health_perf(request: Request):
-    check_workout_query(request, set())
-    return _json(request.app.state.health.get_perf_snapshot().model_dump(), request)
+        return _json(await _svc(request).disconnect())
+    except (HealthServiceError, HealthConfigError) as exc:
+        _handle(exc)
+
+
+@router.get("/sleep")
+async def get_sleep(
+    request: Request,
+    days: int = Query(default=14, ge=1, le=30),
+    refresh: bool = Query(default=False),
+) -> JSONResponse:
+    try:
+        return _json(await _svc(request).get_sleep_summary(days=days, force_refresh=refresh))
+    except (HealthServiceError, HealthConfigError) as exc:
+        _handle(exc)
+
+
+@router.post("/sync")
+async def sync_sleep(
+    request: Request,
+    days: int = Query(default=14, ge=1, le=30),
+) -> JSONResponse:
+    try:
+        return _json(await _svc(request).sync_sleep(days=days))
+    except (HealthServiceError, HealthConfigError) as exc:
+        _handle(exc)

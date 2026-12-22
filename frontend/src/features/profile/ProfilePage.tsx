@@ -1,13 +1,22 @@
+import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getProfile } from "@/lib/api";
+import { getWearableStatus } from "@/lib/healthApi";
+import { HEALTH_CONFIG_QUERY_KEY } from "@/lib/query";
 import ProfileFields from "./ProfileFields";
+
+const SleepCard = lazy(() => import("@/features/health/SleepCard"));
 
 export default function ProfilePage() {
   const profile = useQuery({ queryKey: ["profile"], queryFn: ({ signal }) => getProfile(signal) });
+  const wearable = useQuery({
+    queryKey: HEALTH_CONFIG_QUERY_KEY,
+    queryFn: ({ signal }) => getWearableStatus(signal),
+  });
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-4xl px-6 py-10">
+      <div className="mx-auto w-full max-w-4xl space-y-6 px-6 py-10">
         {profile.isError && <p role="alert" className="mb-4 text-sm text-destructive">{profile.error.message}</p>}
         {profile.data !== undefined && (
           <Card>
@@ -19,6 +28,11 @@ export default function ProfilePage() {
               <CardContent><ProfileFields content={profile.data.content} /></CardContent>
             )}
           </Card>
+        )}
+        {wearable.data?.enabled && (
+          <Suspense fallback={null}>
+            <SleepCard />
+          </Suspense>
         )}
       </div>
     </div>

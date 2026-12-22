@@ -1,53 +1,136 @@
-from __future__ import annotations
+from typing import Literal
 
-from typing import Any
-
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field
 
 
-class HealthUpstreamError(Exception):
-    def __init__(self, code: str, message: str, http_status: int = 502) -> None:
-        super().__init__(message)
-        self.code, self.message, self.http_status = code, message, http_status
-    def detail(self) -> dict[str, str]: return {"code": self.code, "message": self.message}
+class SleepStage(BaseModel):
+    stage: Literal["deep", "light", "rem", "awake"]
+    minutes: int
 
-_OS, _OD = (str | None, None), (dict[str, Any] | None, None)
-def _lf(t: Any) -> Any: return (t, Field(default_factory=list))
 
-HealthMeta = create_model(
-    "HealthMeta", source=(str, "mi_fitness_cloud"), timezone=(str, "Asia/Shanghai"),
-    data_as_of=_OS, last_synced_at=_OS, stale=(bool, False), cache_hit=(bool, False),
-    cache_fallback=(bool, False), cache_stale_served=(bool, False), fetched_at=_OS,
-)
-HealthConnectionTestResult = create_model(
-    "HealthConnectionTestResult", ok=(bool, ...), message=(str, ...), latency_ms=(int, ...),
-    account_connected=(bool | None, None), coverage_types=_lf(list[dict[str, Any]]), last_synced_at=_OS,
-)
-HealthPerfSnapshot = create_model(
-    "HealthPerfSnapshot", cache_entries=(int, ...), hits=(int, ...), misses=(int, ...),
-    stale_hits=(int, ...), coalesced=(int, ...), fallbacks=(int, ...), errors=(int, ...),
-    evictions=(int, ...), hit_rate=(float, ...), upstream_calls=(int, ...),
-    p50_ms=(float, ...), p95_ms=(float, ...), avg_ms=(float, ...), generation=(int, ...),
-)
-HealthRecoveryContext = create_model(
-    "HealthRecoveryContext", date=(str, ...), days=(int, ...), meta=(HealthMeta, ...),
-    activity_today=_OD, heart_today=_OD, sleep_summary=_OD, sleep_latest=_OD,
-    spo2_today=_OD, stress_today=_OD, body_latest=_OD, recent_workouts=_lf(list[dict[str, Any]]),
-    workouts_summary=_OD, sync_summary=_OD, warnings=_lf(list[str]),
-)
-HealthDashboardResponse = create_model(
-    "HealthDashboardResponse", date=(str, ...), days=(int, ...), trend_metric=(str, ...),
-    meta=(HealthMeta, ...), overview=_OD, daily=_OD, sleep=_OD, workouts=_OD,
-    body=_OD, trends=_OD, status=_OD, perf=(HealthPerfSnapshot | None, None), warnings=_lf(list[str]),
-)
-_SHORT_TTL = frozenset({"status", "coverage"})
-_LONG_TTL = frozenset({"sleep", "workouts", "workout_detail", "trends"})
-def ttl_for_endpoint(endpoint_kind: str, base_ttl: int) -> int:
-    k = endpoint_kind.strip().lower().replace("-", "_")
-    return (
-        0 if base_ttl <= 0 else
-        max(10, min(15, base_ttl)) if k in _SHORT_TTL else
-        max(base_ttl, min(300, base_ttl * 3)) if k in _LONG_TTL else
-        max(base_ttl, min(600, base_ttl * 5)) if k == "body" else base_ttl
-    )
-__all__ = ["BaseModel", "HealthConnectionTestResult", "HealthDashboardResponse", "HealthMeta", "HealthPerfSnapshot", "HealthRecoveryContext", "HealthUpstreamError", "ttl_for_endpoint"]
+class SleepRecord(BaseModel):
+    id: str
+    local_date: str
+    start_at: str
+    end_at: str
+    duration_minutes: int
+    time_asleep_minutes: int
+    time_awake_minutes: int
+    sleep_score: int | None = None
+    is_nap: bool = False
+    stages: list[SleepStage] = Field(default_factory=list)
+
+
+class SleepExtremum(BaseModel):
+    date: str
+    minutes: int
+
+
+class SleepSessionSummary(BaseModel):
+    start_local: str | None = None
+    end_local: str | None = None
+    asleep_minutes: int
+    awake_minutes: int
+    has_stages: bool
+    is_nap: bool
+
+
+class SleepDailySummary(BaseModel):
+    date: str
+    total_asleep_minutes: int
+    total_duration_minutes: int
+    deep_minutes: int
+    light_minutes: int
+    rem_minutes: int
+    awake_minutes: int
+    nap_minutes: int
+    sleep_score: int | None = None
+    bedtime: str | None = None
+    wake_time: str | None = None
+    sessions_count: int = 0
+    timezone: str = "Asia/Shanghai"
+    bedtime_local: str | None = None
+    wake_time_local: str | None = None
+    has_stages: bool = False
+    sessions: list[SleepSessionSummary] = Field(default_factory=list)
+
+
+class SleepPeriodStats(BaseModel):
+    days_requested: int
+    nights_with_data: int
+    nights_with_stages: int = 0
+    avg_asleep_minutes: int | None = None
+    avg_deep_minutes: int | None = None
+    avg_light_minutes: int | None = None
+    avg_rem_minutes: int | None = None
+    avg_awake_minutes: int | None = None
+    avg_duration_minutes: int | None = None
+    avg_sleep_score: float | None = None
+    short_sleep_nights: int = 0
+    short_sleep_dates: list[str] = Field(default_factory=list)
+    nights_7h_plus: int = 0
+    last_3_nights_avg_asleep_minutes: int | None = None
+    min_asleep: SleepExtremum | None = None
+    max_asleep: SleepExtremum | None = None
+    min_awake: SleepExtremum | None = None
+    max_awake: SleepExtremum | None = None
+    earliest_bedtime_local: str | None = None
+    latest_bedtime_local: str | None = None
+    earliest_wake_time_local: str | None = None
+    latest_wake_time_local: str | None = None
+    available_metrics: list[str] = Field(default_factory=list)
+    unavailable_metrics: list[str] = Field(default_factory=list)
+    latest_night: SleepDailySummary | None = None
+
+
+class SleepMeta(BaseModel):
+    data_as_of: str | None = None
+    last_synced_at: str | None = None
+    last_synced_local: str | None = None
+    stale: bool = False
+    source: str = "xiaomi_cloud"
+
+
+class SleepSummaryResponse(BaseModel):
+    status: Literal["ok", "disabled", "unpaired", "auth_expired", "unavailable"]
+    meta: SleepMeta
+    summary: SleepPeriodStats
+    nights: list[SleepDailySummary] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class WearableStatusResponse(BaseModel):
+    enabled: bool
+    paired: bool
+    connected: bool
+    region: str
+    user_id_masked: str | None = None
+    last_synced_at: str | None = None
+    last_error: str | None = None
+
+
+class QrStartResponse(BaseModel):
+    token: str
+    qr_data_url: str
+    expires_in: int
+
+
+class QrPollResponse(BaseModel):
+    status: Literal["waiting", "confirmed", "expired", "error"]
+    user_id_masked: str | None = None
+    error: str | None = None
+
+
+__all__ = [
+    "QrPollResponse",
+    "QrStartResponse",
+    "SleepDailySummary",
+    "SleepExtremum",
+    "SleepMeta",
+    "SleepPeriodStats",
+    "SleepRecord",
+    "SleepSessionSummary",
+    "SleepStage",
+    "SleepSummaryResponse",
+    "WearableStatusResponse",
+]

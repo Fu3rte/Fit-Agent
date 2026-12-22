@@ -15,8 +15,7 @@ from app.application.business.confirmation import ConfirmationService
 from app.application.business.coordination import ReplacementCoordinator
 from app.application.business.retrieval_runtime import ActionRetrievalRuntime
 from app.application.business.service import BusinessService
-from app.application.health.runtime import MiHealthRuntime
-from app.application.health.service import HealthService
+from app.application.health.service import SleepSyncService
 from app.application.session.coordination import (
     COMPACTION_FAILED_MESSAGE as COMPACTION_FAILED_MESSAGE,
 )
@@ -49,7 +48,7 @@ from app.application.session.service import SessionService
 from app.application.session.steering import SteeringCoordinator
 from app.domain.business.errors import BusinessError
 from app.domain.session.attachments import AttachmentError
-from app.health_config import HealthConfigError, saved_health_api_key
+from app.health_config import wearable_secrets
 from app.infrastructure.persistence.sqlite.business_repository import (
     SqliteBusinessRepository,
 )
@@ -77,31 +76,32 @@ from app.interfaces.http_api.security import AttachmentBodyLimit, check_boundary
 from app.interfaces.http_api.stream import RunState as RunState
 from app.model_config import ModelNotConfigured, saved_api_key
 
+_health_service: SleepSyncService | None = None
+
 
 def retrieval_secret() -> str | None:
     value = os.environ.get("DASHSCOPE_API_KEY")
     return value if value and value.strip() else None
-def health_secret() -> str | None:
-    try:
-        return saved_health_api_key()
-    except HealthConfigError:
-        return None
+def health_secrets() -> tuple[str, ...]:
+    runtime = _health_service.runtime_secrets() if _health_service is not None else ()
+    return wearable_secrets(runtime)
 def active_secrets(session_id: str | None = None) -> tuple[str, ...]:
     current = saved_api_key()
     with runs_lock:
         states = list(runs.values())
     held = [s for st in states if session_id is None or str(st.session_id) == str(session_id) for s in st.secrets]
-    return tuple(s for s in (current, retrieval_secret(), health_secret(), *held) if s)
+    return tuple(s for s in (current, retrieval_secret(), *health_secrets(), *held) if s)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _health_service
     reset_fault_closure()
     database = await open_database()
     service = SessionService(SqliteSessionRepository(database))
     await service.runs.recover_interrupted()
     business_repo = SqliteBusinessRepository(database)
     catalog, replacements, retrieval = Catalog.load(), ReplacementCoordinator(), ActionRetrievalRuntime()
-    mi_health = MiHealthRuntime()
-    health_service = HealthService(mi_health)
+    health_service = SleepSyncService()
+    _health_service = health_service
     business_svc = BusinessService(business_repo, catalog, service.queries, replacements, retrieval, health=health_service)
     service.attach_snapshots(business_svc.proposals)
     confirmations = ConfirmationService(business_repo, service.queries, service.operations, service.entries, business_svc)
@@ -117,8 +117,8 @@ async def lifespan(app: FastAPI):
         "trace_store": trace_store, "cloud_trace": cloud_trace, "session_service": service,
         "session_queries": service.queries, "session_entries": service.entries, "session_runs": service.runs,
         "session_operations": service.operations, "session_attachments": service.attachments,
-        "active_secrets": active_secrets, "retrieval_secret": retrieval_secret, "health_secret": health_secret,
-        "mi_health": mi_health, "health": health_service, "steering": SteeringCoordinator(service, service.operations, service.runs),
+        "active_secrets": active_secrets, "retrieval_secret": retrieval_secret, "health_secrets": health_secrets,
+        "health": health_service, "steering": SteeringCoordinator(service, service.operations, service.runs),
         "business": business_svc, "business_repository": business_repo, "confirmations": confirmations,
         "database": database, "replacements": replacements, "retrieval": retrieval, "loop": loop, "executor": executor,
     }.items():
@@ -145,7 +145,10 @@ async def lifespan(app: FastAPI):
         if cloud_trace is not None:
             cloud_trace.close(cloud_trace.close_timeout_seconds)
         await retrieval.close()
-        await mi_health.close()
+        try:
+            await health_service.aclose()
+        finally:
+            _health_service = None
         if trace_store is not None:
             await trace_store.close()
         await database.close()

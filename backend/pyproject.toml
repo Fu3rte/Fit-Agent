@@ -25,6 +25,8 @@ dependencies = [
     "langfuse>=5.0.4,<6",
     "opentelemetry-api>=1.45.1,<2",
     "opentelemetry-sdk>=1.45.1,<2",
+    "cryptography>=42",
+    "segno>=1.6",
 ]
 
 # 源码以 backend/ 下的 app namespace package 直接导入。

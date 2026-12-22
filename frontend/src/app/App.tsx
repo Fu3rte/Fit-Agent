@@ -1,7 +1,7 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { matchPath, NavLink, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Toaster, useSonner } from "sonner";
-import { Activity, Dumbbell, ListChecks, Moon, Plus, Settings, Sun, UserRound } from "lucide-react";
+import { Dumbbell, ListChecks, Moon, Plus, Settings, Sun, UserRound, Watch } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getTheme, setTheme, type Theme } from "@/lib/theme";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -15,15 +15,14 @@ import ProfilePage from "@/features/profile/ProfilePage";
 import PlansPage from "@/features/plans/PlansPage";
 import WorkoutRecordsPage from "@/features/workout/WorkoutRecordsPage";
 import { ProviderDialog } from "@/features/provider/ProviderDialog";
+import { WearableDialog } from "@/features/health/WearableDialog";
 import { ensureDraft, loadChatStore, startNewSession } from "@/features/chat/utils/reactAgent";
 
-const HealthPage = lazy(() => import("@/features/health/HealthPage"));
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NAV_ITEMS = [
   ["/profile", "个人画像", UserRound],
   ["/plans", "训练计划", ListChecks],
   ["/workouts", "训练记录", Dumbbell],
-  ["/health", "健康数据", Activity],
 ] as const;
 
 function GlobalToaster() {
@@ -80,19 +79,13 @@ function PageHost() {
   if (pathname === "/profile") return <ProfilePage />;
   if (pathname === "/plans") return <PlansPage />;
   if (pathname === "/workouts") return <WorkoutRecordsPage />;
-  if (pathname === "/health") {
-    return (
-      <Suspense fallback={<div className="p-8 text-sm text-muted-foreground">加载健康数据…</div>}>
-        <HealthPage />
-      </Suspense>
-    );
-  }
   return <ChatHost />;
 }
 
 export default function App() {
   const navigate = useNavigate();
   const [providerOpen, setProviderOpen] = useState(false);
+  const [wearableOpen, setWearableOpen] = useState(false);
   return (
     <TooltipProvider>
       <GlobalToaster />
@@ -125,6 +118,10 @@ export default function App() {
             <SessionList />
           </SidebarContent>
           <SidebarFooter className="px-3 pb-4">
+            <SidebarMenuButton className="cursor-pointer" onClick={() => setWearableOpen(true)}>
+              <Watch aria-hidden />
+              <span>手环同步</span>
+            </SidebarMenuButton>
             <SidebarMenuButton className="cursor-pointer" onClick={() => setProviderOpen(true)}>
               <Settings aria-hidden />
               <span>模型配置</span>
@@ -136,6 +133,7 @@ export default function App() {
           <div className="h-full"><PageHost /></div>
         </main>
         <SidebarToggle />
+        {wearableOpen && <WearableDialog onClose={() => setWearableOpen(false)} />}
         {providerOpen && <ProviderDialog onClose={() => setProviderOpen(false)} />}
       </SidebarProvider>
     </TooltipProvider>

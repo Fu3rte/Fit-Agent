@@ -58,8 +58,9 @@ async def resolve_existing(operations: SessionOperations, operation_id: str, ses
 async def launch_run(request: Request, *, session_id: str, operation_id: str, origin: str, accept: Callable[..., Awaitable[OperationOutcome]], operation_request: object):
     async def prepare():
         model = load_model_config()
-        hs = getattr(request.app.state, "health_secret", None)
-        secrets = tuple(s for s in (model.api_key, request.app.state.retrieval_secret(), hs() if callable(hs) else None) if s)
+        hs = getattr(request.app.state, "health_secrets", None)
+        extra = hs() if callable(hs) else ()
+        secrets = tuple(s for s in (model.api_key, request.app.state.retrieval_secret(), *extra) if s)
         return model, create_file_tools(session_id), secrets, await request.is_disconnected()
     st = request.app.state
     try:
