@@ -297,6 +297,45 @@ def _sleep_stages(raw_items: Any) -> list[SleepStage]:
     ]
 
 
+NAP_MAX_MINUTES = 180
+NAP_WAKE_HOUR_START = 11
+NAP_WAKE_HOUR_END = 17
+
+
+def is_sleep_trace_payload(payload: dict[str, Any], raw_items: Any) -> bool:
+    """识别非睡眠追踪记录（含 sleep_trace_duration 或分段仅含 state=6）。"""
+    if _int(payload.get("sleep_trace_duration")) is not None:
+        return True
+    if isinstance(raw_items, list) and raw_items:
+        states: set[int] = set()
+        for segment in raw_items:
+            if not isinstance(segment, dict):
+                continue
+            try:
+                states.add(int(segment.get("state")))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                continue
+        if states and states <= {6}:
+            return True
+    return False
+
+
+def infer_is_nap(
+    *,
+    raw_is_nap: bool,
+    has_stages: bool,
+    asleep_minutes: int,
+    wake_dt: datetime,
+    tz: tzinfo,
+) -> bool:
+    """优先使用上游 is_nap；否则对无分期、短于 180m 且醒来在 11:00-17:59 的片段兜底判为小睡。"""
+    if raw_is_nap:
+        return True
+    if has_stages or asleep_minutes <= 0 or asleep_minutes >= NAP_MAX_MINUTES:
+        return False
+    return NAP_WAKE_HOUR_START <= wake_dt.astimezone(tz).hour <= NAP_WAKE_HOUR_END
+
+
 def map_sleep_items(
     items: Iterable[dict[str, Any]], user_id: str, tz_name: str
 ) -> list[SleepRecord]:
@@ -307,6 +346,9 @@ def map_sleep_items(
         if not isinstance(item, dict):
             continue
         payload = _payload(item)
+        raw_items = payload.get("items") or []
+        if is_sleep_trace_payload(payload, raw_items):
+            continue
         raw_offset = item.get("zone_offset")
         offset = _offset(item)
         # 优先使用记录自身的 zone_offset（非 cn 区域也能按真实时区归档日期）
@@ -329,7 +371,7 @@ def map_sleep_items(
         end = _dt(end_raw, offset)
         if start is None or end is None or end <= start:
             continue
-        stages = _sleep_stages(payload.get("items") or [])
+        stages = _sleep_stages(raw_items)
         has_segments = bool(stages)
         if not has_segments:
             summary_totals = {
@@ -365,6 +407,16 @@ def map_sleep_items(
         start_utc = _iso_utc(start)
         end_utc = _iso_utc(end)
         anchor = str(item.get("time") or int(end.timestamp()))
+        has_sleep_stages = any(
+            st.stage in ("deep", "light", "rem") and st.minutes > 0 for st in stages
+        )
+        is_nap = infer_is_nap(
+            raw_is_nap=payload.get("is_nap") in (True, 1, "1", "true"),
+            has_stages=has_sleep_stages,
+            asleep_minutes=int(asleep),
+            wake_dt=end,
+            tz=item_tz,
+        )
         record = SleepRecord(
             id=f"mi:sleep:{record_id}:{anchor}",
             local_date=end.astimezone(item_tz).date().isoformat(),
@@ -374,7 +426,7 @@ def map_sleep_items(
             time_asleep_minutes=int(asleep),
             time_awake_minutes=int(awake),
             sleep_score=_int(payload.get("score")) or _int(payload.get("sleep_score")),
-            is_nap=payload.get("is_nap") in (True, 1, "1", "true"),
+            is_nap=is_nap,
             stages=stages,
         )
         dedup_key = (record_id, start_utc)

@@ -29,6 +29,7 @@ from app.application.health.xiaomi import (
     MiCloudError,
     MiRateLimitError,
     XiaomiSleepClient,
+    infer_is_nap,
 )
 from app.health_config import (
     StoredSleepCache,
@@ -167,6 +168,19 @@ def _record_anchor_key(rec: SleepRecord) -> tuple[int, int, float, str]:
     return (-rec.time_asleep_minutes, -rec.duration_minutes, start_ts, start_raw)
 
 
+def _record_is_nap(rec: SleepRecord, tz: tzinfo) -> bool:
+    wake_dt = _parse_utc_iso(rec.end_at)
+    if wake_dt is None:
+        return rec.is_nap
+    return infer_is_nap(
+        raw_is_nap=rec.is_nap,
+        has_stages=_record_has_stages(rec),
+        asleep_minutes=rec.time_asleep_minutes,
+        wake_dt=wake_dt,
+        tz=tz,
+    )
+
+
 def aggregate_sleep(
     records: list[SleepRecord],
     start_date: date,
@@ -186,24 +200,46 @@ def aggregate_sleep(
     nights: list[SleepDailySummary] = []
     for day_str in sorted(grouped):
         day_records = grouped[day_str]
+        nap_flags = {rec.id: _record_is_nap(rec, tz) for rec in day_records}
         total_asleep = sum(r.time_asleep_minutes for r in day_records)
-        total_duration = sum(r.duration_minutes for r in day_records)
-        nap_minutes = sum(r.time_asleep_minutes for r in day_records if r.is_nap)
 
         stage_totals = {"deep": 0, "light": 0, "rem": 0}
+        unstaged_minutes = 0
+        nap_minutes = 0
         awake_minutes = 0
+        night_asleep = 0
+        night_awake = 0
         day_has_stages = False
         for rec in day_records:
-            for st in rec.stages:
-                if st.stage in stage_totals:
-                    stage_totals[st.stage] += st.minutes
-            # 按单条记录判定清醒阶段，避免无阶段片段的清醒分钟数被吞掉。
-            awake_minutes += _record_awake_minutes(rec)
-            if _record_has_stages(rec):
+            rec_awake = _record_awake_minutes(rec)
+            rec_has_stages = _record_has_stages(rec)
+            awake_minutes += rec_awake
+            if nap_flags[rec.id]:
+                nap_minutes += rec.time_asleep_minutes
+                continue
+            night_asleep += rec.time_asleep_minutes
+            night_awake += rec_awake
+            if rec_has_stages:
                 day_has_stages = True
+                staged_sum = 0
+                for st in rec.stages:
+                    if st.stage in stage_totals:
+                        stage_totals[st.stage] += st.minutes
+                        staged_sum += st.minutes
+                if rec.time_asleep_minutes > staged_sum:
+                    unstaged_minutes += rec.time_asleep_minutes - staged_sum
+            else:
+                unstaged_minutes += rec.time_asleep_minutes
 
-        # 主起止时间锚定在最长片段（先看入睡时长，再看总时长，最后取最早开始）。
-        anchor = min(day_records, key=_record_anchor_key)
+        night_denom = night_asleep + night_awake
+        sleep_efficiency = (
+            round(night_asleep / night_denom * 100, 1) if night_denom > 0 else None
+        )
+
+        # 主起止时间优先锚定在夜间最长片段，避免午睡覆盖夜间作息。
+        night_records = [r for r in day_records if not nap_flags[r.id]]
+        anchor_pool = night_records or day_records
+        anchor = min(anchor_pool, key=_record_anchor_key)
         bedtime = anchor.start_at
         wake_time = anchor.end_at
 
@@ -220,7 +256,7 @@ def aggregate_sleep(
                 asleep_minutes=rec.time_asleep_minutes,
                 awake_minutes=_record_awake_minutes(rec),
                 has_stages=_record_has_stages(rec),
-                is_nap=rec.is_nap,
+                is_nap=nap_flags[rec.id],
             )
             for rec in sorted(day_records, key=_record_start_key)
         ]
@@ -229,12 +265,13 @@ def aggregate_sleep(
             SleepDailySummary(
                 date=day_str,
                 total_asleep_minutes=total_asleep,
-                total_duration_minutes=total_duration,
                 deep_minutes=stage_totals["deep"],
                 light_minutes=stage_totals["light"],
                 rem_minutes=stage_totals["rem"],
+                unstaged_minutes=unstaged_minutes,
                 awake_minutes=awake_minutes,
                 nap_minutes=nap_minutes,
+                sleep_efficiency=sleep_efficiency,
                 sleep_score=sleep_score,
                 bedtime=bedtime,
                 wake_time=wake_time,
@@ -251,6 +288,7 @@ def aggregate_sleep(
     staged_nights = [n for n in nights if n.has_stages]
     nights_with_stages = len(staged_nights)
     scores = [n.sleep_score for n in nights if n.sleep_score is not None]
+    efficiencies = [n.sleep_efficiency for n in nights if n.sleep_efficiency is not None]
     short_sleep_dates = [
         n.date for n in nights if n.total_asleep_minutes < SHORT_SLEEP_THRESHOLD_MINUTES
     ]
@@ -273,8 +311,8 @@ def aggregate_sleep(
 
     metric_flags = (
         ("asleep_minutes", count > 0),
-        ("duration_minutes", count > 0),
         ("awake_minutes", count > 0),
+        ("sleep_efficiency", bool(efficiencies)),
         ("bedtime_wake_time", bool(bedtimes_hhmm or wake_times_hhmm)),
         ("sleep_stages", nights_with_stages > 0),
         ("sleep_score", bool(scores)),
@@ -309,8 +347,8 @@ def aggregate_sleep(
         avg_awake_minutes=(
             round(sum(n.awake_minutes for n in nights) / count) if count else None
         ),
-        avg_duration_minutes=(
-            round(sum(n.total_duration_minutes for n in nights) / count) if count else None
+        avg_sleep_efficiency=(
+            round(sum(efficiencies) / len(efficiencies), 1) if efficiencies else None
         ),
         avg_sleep_score=round(sum(scores) / len(scores), 1) if scores else None,
         short_sleep_nights=len(short_sleep_dates),

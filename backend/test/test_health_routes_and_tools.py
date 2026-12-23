@@ -298,7 +298,9 @@ async def test_routes_pair_cache_stale_auth_expired_and_disconnect() -> None:
             assert summary["avg_light_minutes"] == 240
             assert summary["avg_rem_minutes"] == 80
             assert summary["avg_awake_minutes"] == 30
-            assert summary["avg_duration_minutes"] == 430
+            assert summary["avg_sleep_efficiency"] == 92.9
+            assert "avg_duration_minutes" not in summary
+            assert "total_duration_minutes" not in summary["latest_night"]
             assert summary["last_3_nights_avg_asleep_minutes"] == 400
             assert summary["avg_sleep_score"] == 81.0
             assert summary["latest_night"]["date"] == "2026-12-22"
@@ -418,12 +420,12 @@ def test_bound_get_sleep_summary_states_and_budget_trim() -> None:
                 SleepDailySummary(
                     date=f"2026-11-{day:02d}",
                     total_asleep_minutes=420,
-                    total_duration_minutes=450,
                     deep_minutes=90,
                     light_minutes=240,
                     rem_minutes=90,
                     awake_minutes=30,
                     nap_minutes=0,
+                    sleep_efficiency=93.3,
                     sleep_score=85,
                     bedtime=f"2026-11-{day - 1:02d}T15:00:00Z",
                     wake_time=f"2026-11-{day:02d}T23:00:00Z",
@@ -495,12 +497,12 @@ def test_budget_trim_omits_sessions_before_dropping_nights() -> None:
                 SleepDailySummary(
                     date=f"2026-12-{day:02d}",
                     total_asleep_minutes=420,
-                    total_duration_minutes=450,
                     deep_minutes=90,
                     light_minutes=240,
                     rem_minutes=90,
                     awake_minutes=30,
                     nap_minutes=0,
+                    sleep_efficiency=93.3,
                     sleep_score=82,
                     bedtime=f"2026-12-{day - 1:02d}T15:00:00Z",
                     wake_time=f"2026-12-{day:02d}T23:00:00Z",
@@ -660,7 +662,10 @@ def test_aggregate_sleep_multisegment_anchor_and_per_record_awake() -> None:
     assert day_20.bedtime_local == "2026-12-19 23:00"
     assert day_20.wake_time_local == "2026-12-20 07:00"
     assert day_20.total_asleep_minutes == 505
-    assert day_20.total_duration_minutes == 540
+    assert day_20.nap_minutes == 45
+    assert day_20.unstaged_minutes == 0
+    # 夜间睡眠效率排除午睡：460 / (460 + 20) = 95.8%。
+    assert day_20.sleep_efficiency == 95.8
     # 单条记录判定 awake：20 + 15 = 35，无阶段片段的清醒分钟数不被吞掉。
     assert day_20.awake_minutes == 35
     assert day_20.has_stages is True
@@ -670,10 +675,15 @@ def test_aggregate_sleep_multisegment_anchor_and_per_record_awake() -> None:
     ]
     assert [s.awake_minutes for s in day_20.sessions] == [20, 15]
     assert [s.has_stages for s in day_20.sessions] == [True, False]
+    assert [s.is_nap for s in day_20.sessions] == [False, True]
 
     # tie-break: duration 260 > 240, 再取最早 start_at (23:30 < 10:00)。
     assert day_21.bedtime_local == "2026-12-20 23:30"
     assert day_21.wake_time_local == "2026-12-21 03:50"
+    assert day_21.unstaged_minutes == 600
+    assert day_21.nap_minutes == 0
+    # 夜间无分期汇总：600 / (600 + 160) = 78.9%。
+    assert day_21.sleep_efficiency == 78.9
 
 
 def test_aggregate_sleep_stage_denominator_and_unavailable_metrics() -> None:
@@ -729,7 +739,9 @@ def test_aggregate_sleep_stage_denominator_and_unavailable_metrics() -> None:
     assert stats.avg_rem_minutes == 90
     assert stats.avg_asleep_minutes == 400
     assert stats.avg_awake_minutes == 30
-    assert stats.avg_duration_minutes == 430
+    assert stats.avg_sleep_efficiency == 92.9
+    assert "sleep_efficiency" in stats.available_metrics
+    assert "duration_minutes" not in stats.available_metrics
     assert stats.min_asleep is not None and (stats.min_asleep.date, stats.min_asleep.minutes) == ("2026-12-21", 350)
     assert stats.max_asleep is not None and (stats.max_asleep.date, stats.max_asleep.minutes) == ("2026-12-20", 430)
     assert stats.min_awake is not None and (stats.min_awake.date, stats.min_awake.minutes) == ("2026-12-20", 20)

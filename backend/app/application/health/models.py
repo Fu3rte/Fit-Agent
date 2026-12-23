@@ -38,12 +38,13 @@ class SleepSessionSummary(BaseModel):
 class SleepDailySummary(BaseModel):
     date: str
     total_asleep_minutes: int
-    total_duration_minutes: int
     deep_minutes: int
     light_minutes: int
     rem_minutes: int
+    unstaged_minutes: int = 0
     awake_minutes: int
     nap_minutes: int
+    sleep_efficiency: float | None = None
     sleep_score: int | None = None
     bedtime: str | None = None
     wake_time: str | None = None
@@ -64,7 +65,7 @@ class SleepPeriodStats(BaseModel):
     avg_light_minutes: int | None = None
     avg_rem_minutes: int | None = None
     avg_awake_minutes: int | None = None
-    avg_duration_minutes: int | None = None
+    avg_sleep_efficiency: float | None = None
     avg_sleep_score: float | None = None
     short_sleep_nights: int = 0
     short_sleep_dates: list[str] = Field(default_factory=list)

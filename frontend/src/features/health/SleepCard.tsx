@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getSleepSummary, syncSleepNow } from "@/lib/healthApi";
 import {
+  formatSleepEfficiency,
   formatSleepMinutes,
   formatSleepScore,
   type SleepDailySummary,
@@ -23,10 +24,14 @@ import {
 } from "@/lib/healthContract";
 import { HEALTH_CONFIG_QUERY_KEY, HEALTH_QUERY_KEY } from "@/lib/query";
 
+const LOW_EFFICIENCY_THRESHOLD = 85;
+
 const STAGE_COLORS: Record<SleepStageName, string> = {
   deep: "#9333ea",
   light: "#007bff",
   rem: "#38bdf8",
+  unstaged: "#64748b",
+  nap: "#14b8a6",
   awake: "#ea580c",
 };
 
@@ -34,6 +39,8 @@ const STAGE_META = [
   { key: "deep", label: "深睡", color: STAGE_COLORS.deep },
   { key: "light", label: "浅睡", color: STAGE_COLORS.light },
   { key: "rem", label: "REM", color: STAGE_COLORS.rem },
+  { key: "unstaged", label: "未分期", color: STAGE_COLORS.unstaged },
+  { key: "nap", label: "小睡", color: STAGE_COLORS.nap },
   { key: "awake", label: "清醒", color: STAGE_COLORS.awake },
 ] as const;
 
@@ -44,22 +51,39 @@ interface SleepChartPoint {
   deep: number;
   light: number;
   rem: number;
+  unstaged: number;
+  nap: number;
   awake: number;
   topStage: SleepStageName;
   asleepMinutes: number;
-  durationMinutes: number;
+  efficiency: number | null;
   deepMinutes: number;
   lightMinutes: number;
   remMinutes: number;
+  unstagedMinutes: number;
+  napMinutes: number;
   awakeMinutes: number;
   score: number | null;
 }
 
 function getTopStage(night: SleepDailySummary): SleepStageName {
-  if (night.awake_minutes > 0) return "awake";
-  if (night.rem_minutes > 0) return "rem";
-  if (night.light_minutes > 0) return "light";
+  const minutes: Record<SleepStageName, number> = {
+    deep: night.deep_minutes,
+    light: night.light_minutes,
+    rem: night.rem_minutes,
+    unstaged: night.unstaged_minutes,
+    nap: night.nap_minutes,
+    awake: night.awake_minutes,
+  };
+  for (let i = STAGE_META.length - 1; i >= 0; i -= 1) {
+    const key = STAGE_META[i].key;
+    if (minutes[key] > 0) return key;
+  }
   return "deep";
+}
+
+function isLowEfficiency(efficiency: number | null): boolean {
+  return efficiency !== null && Number.isFinite(efficiency) && efficiency < LOW_EFFICIENCY_THRESHOLD;
 }
 
 function parseIsoDateUtc(value: string): number | null {
@@ -78,13 +102,17 @@ function buildChartData(nights: SleepDailySummary[]): SleepChartPoint[] {
     deep: night.deep_minutes / 60,
     light: night.light_minutes / 60,
     rem: night.rem_minutes / 60,
+    unstaged: night.unstaged_minutes / 60,
+    nap: night.nap_minutes / 60,
     awake: night.awake_minutes / 60,
     topStage: getTopStage(night),
     asleepMinutes: night.total_asleep_minutes,
-    durationMinutes: night.total_duration_minutes,
+    efficiency: night.sleep_efficiency,
     deepMinutes: night.deep_minutes,
     lightMinutes: night.light_minutes,
     remMinutes: night.rem_minutes,
+    unstagedMinutes: night.unstaged_minutes,
+    napMinutes: night.nap_minutes,
     awakeMinutes: night.awake_minutes,
     score: night.sleep_score,
   });
@@ -109,13 +137,17 @@ function buildChartData(nights: SleepDailySummary[]): SleepChartPoint[] {
         deep: 0,
         light: 0,
         rem: 0,
+        unstaged: 0,
+        nap: 0,
         awake: 0,
         topStage: "deep",
         asleepMinutes: 0,
-        durationMinutes: 0,
+        efficiency: null,
         deepMinutes: 0,
         lightMinutes: 0,
         remMinutes: 0,
+        unstagedMinutes: 0,
+        napMinutes: 0,
         awakeMinutes: 0,
         score: null,
       });
@@ -159,11 +191,14 @@ function SleepTooltip({ point }: { point: SleepChartPoint }) {
     deep: point.deepMinutes,
     light: point.lightMinutes,
     rem: point.remMinutes,
+    unstaged: point.unstagedMinutes,
+    nap: point.napMinutes,
     awake: point.awakeMinutes,
   };
+  const lowEff = isLowEfficiency(point.efficiency);
 
   return (
-    <div className="min-w-[168px] rounded-lg border border-border bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-md">
+    <div className="min-w-[176px] rounded-lg border border-border bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-md">
       <div className="mb-2 flex items-center justify-between gap-4 border-b border-border pb-1.5 font-medium tabular-nums">
         <span>{point.date}</span>
         {point.score !== null && <span>{formatSleepScore(point.score)} 分</span>}
@@ -173,16 +208,19 @@ function SleepTooltip({ point }: { point: SleepChartPoint }) {
           <span className="text-muted-foreground">总睡眠</span>
           <span>{formatSleepMinutes(point.asleepMinutes)}</span>
         </div>
-        {point.durationMinutes > point.asleepMinutes && (
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-muted-foreground">总时长</span>
-            <span className="text-muted-foreground">
-              {formatSleepMinutes(point.durationMinutes)}
-            </span>
-          </div>
-        )}
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-muted-foreground">睡眠效率</span>
+          <span className={`flex items-center gap-1.5 font-medium ${lowEff ? "text-amber-600 dark:text-amber-400" : ""}`}>
+            {formatSleepEfficiency(point.efficiency)}
+            {lowEff && (
+              <Badge variant="outline" className="border-amber-500/40 px-1 py-0 text-[10px] leading-tight text-amber-600 dark:text-amber-400">
+                偏低
+              </Badge>
+            )}
+          </span>
+        </div>
         <div className="my-1 border-t border-border/70" />
-        {STAGE_META.map((stage) => (
+        {STAGE_META.filter((stage) => stage.key !== "unstaged" || stageMinutes.unstaged > 0).map((stage) => (
           <div key={stage.key} className="flex items-center justify-between gap-4">
             <span className="flex items-center gap-1.5 text-muted-foreground">
               <span
@@ -219,6 +257,7 @@ export default function SleepCard() {
   const summary = data?.summary;
   const nights = data?.nights ?? [];
   const latest = summary?.latest_night ?? null;
+  const lowAvgEfficiency = isLowEfficiency(summary?.avg_sleep_efficiency ?? null);
 
   const chartData = buildChartData(nights);
 
@@ -278,15 +317,20 @@ export default function SleepCard() {
                 </div>
               </div>
               <div className="rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <span
-                    className="size-2 shrink-0 rounded-[2px]"
-                    style={{ backgroundColor: STAGE_COLORS.deep }}
-                  />
-                  <span>深睡均值</span>
+                <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                  <span>睡眠效率</span>
+                  {lowAvgEfficiency && (
+                    <Badge variant="outline" className="border-amber-500/40 px-1.5 py-0 text-[11px] text-amber-600 dark:text-amber-400">
+                      偏低
+                    </Badge>
+                  )}
                 </div>
-                <div className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">
-                  {formatSleepMinutes(summary.avg_deep_minutes)}
+                <div
+                  className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${
+                    lowAvgEfficiency ? "text-amber-600 dark:text-amber-400" : ""
+                  }`}
+                >
+                  {formatSleepEfficiency(summary.avg_sleep_efficiency)}
                 </div>
               </div>
               <div className="rounded-xl border border-border bg-secondary/50 px-4 py-3.5">

@@ -1881,6 +1881,8 @@ export interface components {
              * @default 0
              */
             sessions_count?: number;
+            /** Sleep Efficiency */
+            sleep_efficiency?: number | null;
             /** Sleep Score */
             sleep_score?: number | null;
             /**
@@ -1890,8 +1892,11 @@ export interface components {
             timezone?: string;
             /** Total Asleep Minutes */
             total_asleep_minutes: number;
-            /** Total Duration Minutes */
-            total_duration_minutes: number;
+            /**
+             * Unstaged Minutes
+             * @default 0
+             */
+            unstaged_minutes?: number;
             /** Wake Time */
             wake_time?: string | null;
             /** Wake Time Local */
@@ -1933,12 +1938,12 @@ export interface components {
             avg_awake_minutes?: number | null;
             /** Avg Deep Minutes */
             avg_deep_minutes?: number | null;
-            /** Avg Duration Minutes */
-            avg_duration_minutes?: number | null;
             /** Avg Light Minutes */
             avg_light_minutes?: number | null;
             /** Avg Rem Minutes */
             avg_rem_minutes?: number | null;
+            /** Avg Sleep Efficiency */
+            avg_sleep_efficiency?: number | null;
             /** Avg Sleep Score */
             avg_sleep_score?: number | null;
             /** Days Requested */

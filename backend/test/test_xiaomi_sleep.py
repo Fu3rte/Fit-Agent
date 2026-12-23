@@ -312,6 +312,74 @@ def test_map_sleep_items_zone_offset_dedup_and_negative_awake() -> None:
     assert client.zone_name("cn", 32400) == "UTC+09:00"
 
 
+def test_map_sleep_items_filters_sleep_trace_and_infers_daytime_nap() -> None:
+    shanghai = timezone(timedelta(hours=8))
+    trace_bed = int(datetime(2026, 12, 4, 21, 2, tzinfo=shanghai).timestamp())
+    trace_wake = int(datetime(2026, 12, 5, 10, 19, tzinfo=shanghai).timestamp())
+    nap_bed = int(datetime(2026, 12, 12, 15, 30, tzinfo=shanghai).timestamp())
+    nap_wake = int(datetime(2026, 12, 12, 16, 2, tzinfo=shanghai).timestamp())
+    early_bed = int(datetime(2026, 12, 12, 1, 37, tzinfo=shanghai).timestamp())
+    early_wake = int(datetime(2026, 12, 12, 2, 22, tzinfo=shanghai).timestamp())
+
+    records = map_sleep_items(
+        [
+            # 非睡眠追踪记录（含 sleep_trace_duration 和 state=6）应被过滤。
+            {
+                "sid": "band1",
+                "time": trace_wake,
+                "zone_offset": 28800,
+                "value": {
+                    "bedtime": trace_bed,
+                    "wake_up_time": trace_wake,
+                    "duration": 797,
+                    "sleep_trace_duration": 797,
+                    "items": [{"start_time": trace_bed, "end_time": trace_wake, "state": 6}],
+                },
+            },
+            # 仅含 state=6 的记录也应被过滤。
+            {
+                "sid": "band1",
+                "time": trace_wake + 60,
+                "zone_offset": 28800,
+                "value": {
+                    "bedtime": trace_bed + 60,
+                    "wake_up_time": trace_wake + 60,
+                    "duration": 100,
+                    "items": [{"start_time": trace_bed + 60, "end_time": trace_wake + 60, "state": 6}],
+                },
+            },
+            # 白天无分期短睡（15:30-16:02）兜底判为小睡。
+            {
+                "sid": "band1",
+                "time": nap_wake,
+                "zone_offset": 28800,
+                "value": {
+                    "bedtime": nap_bed,
+                    "wake_up_time": nap_wake,
+                    "duration": 32,
+                },
+            },
+            # 凌晨无分期短段（01:37-02:22）不应判为小睡。
+            {
+                "sid": "band1",
+                "time": early_wake,
+                "zone_offset": 28800,
+                "value": {
+                    "bedtime": early_bed,
+                    "wake_up_time": early_wake,
+                    "duration": 45,
+                },
+            },
+        ],
+        "1234567890",
+        "Asia/Shanghai",
+    )
+    assert len(records) == 2
+    by_asleep = {rec.time_asleep_minutes: rec for rec in records}
+    assert by_asleep[32].is_nap is True
+    assert by_asleep[45].is_nap is False
+
+
 async def test_client_start_qr_and_disallowed_lp() -> None:
     responses = [
         {

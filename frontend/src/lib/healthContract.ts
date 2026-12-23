@@ -1,14 +1,15 @@
-export type SleepStageName = "deep" | "light" | "rem" | "awake";
+export type SleepStageName = "deep" | "light" | "rem" | "unstaged" | "nap" | "awake";
 
 export interface SleepDailySummary {
   date: string;
   total_asleep_minutes: number;
-  total_duration_minutes: number;
   deep_minutes: number;
   light_minutes: number;
   rem_minutes: number;
+  unstaged_minutes: number;
   awake_minutes: number;
   nap_minutes: number;
+  sleep_efficiency: number | null;
   sleep_score: number | null;
   bedtime: string | null;
   wake_time: string | null;
@@ -18,9 +19,13 @@ export interface SleepDailySummary {
 interface SleepPeriodStats {
   days_requested: number;
   nights_with_data: number;
+  nights_with_stages: number;
   avg_asleep_minutes: number | null;
   avg_deep_minutes: number | null;
+  avg_light_minutes: number | null;
   avg_rem_minutes: number | null;
+  avg_awake_minutes: number | null;
+  avg_sleep_efficiency: number | null;
   avg_sleep_score: number | null;
   short_sleep_nights: number;
   latest_night: SleepDailySummary | null;
@@ -85,4 +90,10 @@ export function formatSleepMinutes(minutes: number | null): string {
 export function formatSleepScore(score: number | null): string {
   if (score === null || !Number.isFinite(score)) return "--";
   return String(Math.round(score));
+}
+
+export function formatSleepEfficiency(efficiency: number | null): string {
+  if (efficiency === null || !Number.isFinite(efficiency) || efficiency < 0) return "--";
+  const rounded = Math.round(efficiency * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
 }
