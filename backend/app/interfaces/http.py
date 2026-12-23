@@ -69,7 +69,14 @@ from app.interfaces.http_api.projections import (
 from app.interfaces.http_api.projections import (
     public_tool_execution_update as public_tool_execution_update,
 )
-from app.interfaces.http_api.routes import agent, business, health, provider, sessions
+from app.interfaces.http_api.routes import (
+    agent,
+    business,
+    health,
+    observability,
+    provider,
+    sessions,
+)
 from app.interfaces.http_api.security import ALLOWED_HOSTS as ALLOWED_HOSTS
 from app.interfaces.http_api.security import FRONTEND_PORT as FRONTEND_PORT
 from app.interfaces.http_api.security import AttachmentBodyLimit, check_boundary
@@ -162,5 +169,5 @@ for exc_cls, handler in (
 ):
     app.add_exception_handler(exc_cls, handler)
 app.add_middleware(AttachmentBodyLimit)
-for mod in (provider, sessions, business, agent, client_attempts, health):
+for mod in (provider, sessions, business, agent, client_attempts, health, observability):
     app.include_router(mod.router, dependencies=[Depends(check_boundary)])

@@ -1,16 +1,15 @@
 import type {
-  AttachmentContentWire, AttachmentInputWire, AttachmentWire, ConfirmationBusinessKindWire,
-  ConfirmationErrorWire, ConfirmationSaveResultWire, CurrentPlanWire, ModelApi,
-  PendingProposalReferenceWire, PlanAdjustmentProposalWire, PlanBusinessErrorWire,
-  PlanContentWire, PlanDayWire, PlanExerciseWire, PlanGetArgumentsWire, PlanImportArgumentsWire,
-  PlanImportProposalWire, PlanListWire, PlanProposalArgumentsWire, PlanProposalWire,
-  PlanRecordWire, PlanSaveArgumentsWire, PlanSaveResultWire, PlanStatusArgumentsWire,
-  PlanStatusResultWire, ProfileContentWire, ProfileProposalArgumentsWire, ProfileProposalWire,
-  ProfileResponseWire, ProfileSaveArgumentsWire, ProfileSaveResultWire, ProfileStatusArgumentsWire,
-  ProfileStatusResultWire, ProviderStatusWire, ProviderTestWire, ProviderWriteBody,
+  AttachmentInputWire, ConfirmationBusinessKindWire, ConfirmationErrorWire,
+  ConfirmationSaveResultWire, CurrentPlanWire, ModelApi, PendingProposalReferenceWire,
+  PlanAdjustmentProposalWire, PlanBusinessErrorWire, PlanContentWire, PlanDayWire,
+  PlanExerciseWire, PlanGetArgumentsWire, PlanImportArgumentsWire, PlanImportProposalWire,
+  PlanListWire, PlanProposalArgumentsWire, PlanProposalWire, PlanRecordWire,
+  PlanSaveArgumentsWire, PlanSaveResultWire, PlanStatusArgumentsWire, PlanStatusResultWire,
+  ProfileContentWire, ProfileProposalArgumentsWire, ProfileProposalWire, ProfileResponseWire,
+  ProfileSaveResultWire, ProviderStatusWire, ProviderTestWire, ProviderWriteBody,
   SaveConfirmationOperationWire, SaveConfirmationRequestWire, WorkoutContentWire,
   WorkoutExerciseWire, WorkoutListWire, WorkoutProposalWire, WorkoutRecordWire,
-  WorkoutSaveResultWire, WorkoutSetWire, WorkoutStatusResultWire,
+  WorkoutSaveResultWire, WorkoutSetWire,
 } from "@/lib/contract";
 
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,13 +27,10 @@ const obj = (v: unknown, keys: readonly string[], label: string): Record<string,
 
 export const requireUuid = (v: unknown, f: string): string => typeof v === "string" && UUID_PATTERN.test(v) ? v : fail(`${f} 身份无效。`);
 export const nullableUuid = (v: unknown, f: string): string | null => nullable(v, requireUuid, f);
-export const requireString = (v: unknown, f: string): string => typeof v === "string" && v !== "" ? v : fail(`${f} 无效。`);
-export const requireText = (v: unknown, f: string): string => typeof v === "string" ? v : fail(`${f} 无效。`);
-export const nullableString = (v: unknown, f: string): string | null => nullable(v, requireString, f);
+const requireString = (v: unknown, f: string): string => typeof v === "string" && v !== "" ? v : fail(`${f} 无效。`);
 export const requireMillis = (v: unknown, f: string): number => Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : fail(`${f} 无效。`);
-export const nullableMillis = (v: unknown, f: string): number | null => nullable(v, requireMillis, f);
 export const requireNonNegativeInt = requireMillis;
-export const requireBoolean = (v: unknown, f: string): boolean => typeof v === "boolean" ? v : fail(`${f} 无效。`);
+const requireBoolean = (v: unknown, f: string): boolean => typeof v === "boolean" ? v : fail(`${f} 无效。`);
 export const requireEnum = <T extends string>(v: unknown, allowed: readonly T[], f: string): T =>
   typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fail(`${f} 无效。`);
 export const requireArray = (v: unknown, f: string): unknown[] => Array.isArray(v) ? v : fail(`${f} 无效。`);
@@ -73,13 +69,14 @@ const SAVE_ARGS_KEYS = ["proposal_id", "display_entry_id", "confirmation_entry_i
 const STATUS_KEYS = ["proposal_id", "status", "result"] as const;
 const WORKOUT_LOAD_CONVENTIONS = ["per_implement", "barbell_total", "machine_display", "plates_total", "per_side", "added_weight", "assistance_weight"] as const;
 const PLAN_DAY_KINDS = ["training", "rest"] as const;
+const GENDERS = ["male", "female"] as const;
 const PLAN_ERROR_CODES = [
   "plan_not_found", "plan_proposal_not_found", "plan_proposal_invalidated", "plan_save_processing",
   "plan_version_conflict", "profile_required", "profile_version_conflict", "plan_confirmation_invalid",
   "plan_access_denied", "proposal_already_saved", "session_not_found",
 ] as const;
 
-function parseSaveArgs(v: unknown, label: string): ProfileSaveArgumentsWire {
+function parseSaveArgs(v: unknown, label: string): PlanSaveArgumentsWire {
   const r = obj(v, SAVE_ARGS_KEYS, label);
   return {
     proposal_id: requireUuid(r.proposal_id, "proposal_id"),
@@ -104,11 +101,12 @@ function parseStatusResult<T extends { proposal_id: string }>(
 }
 
 export function parseProfileContent(value: unknown): ProfileContentWire {
-  const r = obj(value, [...TEXT_KEYS, ...LIST_KEYS, "height_cm", "body_weight_kg", "body_weight_measured_on"], "画像");
+  const r = obj(value, [...TEXT_KEYS, ...LIST_KEYS, "height_cm", "body_weight_kg", "body_weight_measured_on", "gender"], "画像");
   const content: Partial<ProfileContentWire> = {
     height_cm: requirePositiveNumber(r.height_cm, "height_cm"),
     body_weight_kg: requirePositiveNumber(r.body_weight_kg, "body_weight_kg"),
     body_weight_measured_on: nullable(r.body_weight_measured_on, requireDate, "body_weight_measured_on"),
+    gender: nullable(r.gender, (v) => requireEnum(v, GENDERS, "gender"), "gender"),
   };
   for (const k of TEXT_KEYS) content[k] = nullableNonBlank(r[k], k);
   for (const k of LIST_KEYS) {
@@ -134,13 +132,12 @@ function profileProposalFields(r: Record<string, unknown>, field: string): Profi
 
 export const parseProfileProposalArguments = (v: unknown): ProfileProposalArgumentsWire =>
   profileProposalFields(obj(v, ["profile_id", "base_profile_version", "payload"], "画像准备输入"), "画像准备输入");
-export const parseProfileProposal = (v: unknown): ProfileProposalWire => {
+const parseProfileProposal = (v: unknown): ProfileProposalWire => {
   const r = obj(v, ["proposal_id", "profile_id", "base_profile_version", "payload"], "画像快照");
   return { proposal_id: requireUuid(r.proposal_id, "proposal_id"), ...profileProposalFields(r, "画像快照") };
 };
 export const preparedProfileProposal = (text: string): ProfileProposalWire => parseProfileProposal(JSON.parse(text) as unknown);
-export const parseProfileSaveArguments = (v: unknown): ProfileSaveArgumentsWire => parseSaveArgs(v, "画像保存输入");
-export const parseProfileSaveResult = (v: unknown): ProfileSaveResultWire => {
+const parseProfileSaveResult = (v: unknown): ProfileSaveResultWire => {
   const r = obj(v, ["proposal_id", "profile_id", "version", "content", "saved_at"], "画像保存结果");
   return {
     proposal_id: requireUuid(r.proposal_id, "proposal_id"),
@@ -150,10 +147,6 @@ export const parseProfileSaveResult = (v: unknown): ProfileSaveResultWire => {
     saved_at: requirePositiveInt(r.saved_at, "saved_at"),
   };
 };
-export const parseProfileStatusArguments = (v: unknown): ProfileStatusArgumentsWire => ({
-  proposal_id: requireUuid(obj(v, ["proposal_id"], "画像状态查询输入").proposal_id, "proposal_id"),
-});
-export const parseProfileStatusResult = (v: unknown): ProfileStatusResultWire => parseStatusResult(v, "画像保存状态", parseProfileSaveResult);
 
 function parseWorkoutSet(v: unknown): WorkoutSetWire {
   const r = obj(v, ["reps", "weight_kg", "duration_seconds"], "训练组");
@@ -172,7 +165,7 @@ function parseWorkoutExercise(v: unknown): WorkoutExerciseWire {
   return { exercise_id: nullableNonBlank(r.exercise_id, "exercise_id"), name: requireNonBlank(r.name, "name"), load_convention, sets };
 }
 
-export function parseWorkoutContent(v: unknown): WorkoutContentWire {
+function parseWorkoutContent(v: unknown): WorkoutContentWire {
   const r = obj(v, ["exercises", "notes"], "训练记录内容");
   const exercises = requireArray(r.exercises, "exercises").map(parseWorkoutExercise);
   if (exercises.length === 0) fail("训练记录缺少实际动作。");
@@ -204,7 +197,7 @@ export function parseWorkoutProposal(v: unknown): WorkoutProposalWire {
 }
 
 export const preparedWorkoutProposal = (text: string): WorkoutProposalWire => parseWorkoutProposal(JSON.parse(text) as unknown);
-export const parseWorkoutSaveResult = (v: unknown): WorkoutSaveResultWire => {
+const parseWorkoutSaveResult = (v: unknown): WorkoutSaveResultWire => {
   const r = obj(v, ["proposal_id", "id", "performed_on", "version", "content", "created_at", "updated_at", "saved_at"], "训练记录保存结果");
   return {
     proposal_id: requireUuid(r.proposal_id, "proposal_id"), id: requireUuid(r.id, "id"),
@@ -213,7 +206,6 @@ export const parseWorkoutSaveResult = (v: unknown): WorkoutSaveResultWire => {
     updated_at: requirePositiveInt(r.updated_at, "updated_at"), saved_at: requirePositiveInt(r.saved_at, "saved_at"),
   };
 };
-export const parseWorkoutStatusResult = (v: unknown): WorkoutStatusResultWire => parseStatusResult(v, "训练记录保存状态", parseWorkoutSaveResult);
 
 function parsePlanExercise(v: unknown): PlanExerciseWire {
   const r = obj(v, ["exercise_id", "name", "sets", "reps", "duration_seconds", "weight_kg", "load_convention", "rest_seconds"], "计划动作");
@@ -292,7 +284,7 @@ export const parsePlanProposal = (v: unknown): PlanProposalWire => {
   return { proposal_id: requireUuid(r.proposal_id, "proposal_id"), ...planProposalFields(r) };
 };
 export const preparedPlanProposal = (text: string): PlanProposalWire => parsePlanProposal(JSON.parse(text) as unknown);
-export const parsePlanImportProposal = (v: unknown): PlanImportProposalWire => parseTypedPlanProposal(v, "import", "计划录入快照");
+const parsePlanImportProposal = (v: unknown): PlanImportProposalWire => parseTypedPlanProposal(v, "import", "计划录入快照");
 export const parsePlanAdjustmentProposal = (v: unknown): PlanAdjustmentProposalWire => parseTypedPlanProposal(v, "adjustment", "计划调整快照");
 export const preparedPlanImportProposal = (text: string): PlanImportProposalWire => parsePlanImportProposal(JSON.parse(text) as unknown);
 export const preparedPlanAdjustmentProposal = (text: string): PlanAdjustmentProposalWire => parsePlanAdjustmentProposal(JSON.parse(text) as unknown);
@@ -334,7 +326,7 @@ const CONFIRMATION_REQUEST_KEYS = ["operation_id", "business_kind", "proposal_id
 const CONFIRMATION_OPERATION_KEYS = [...CONFIRMATION_REQUEST_KEYS, "session_id", "confirmation_entry_id", "status", "result", "error", "created_at", "updated_at"] as const;
 const CONFIRMATION_PENDING_KEYS = ["business_kind", "proposal_id", "status", "request_entry_id", "source_entry_id", "display_entry_id", "confirmation_entry_id"] as const;
 
-export function parseConfirmationError(v: unknown): ConfirmationErrorWire {
+function parseConfirmationError(v: unknown): ConfirmationErrorWire {
   if (!isObject(v)) return fail("确认失败对象无效。");
   for (const k of ["code", "message"] as const) if (!(k in v)) fail("确认失败对象缺少必填字段。");
   for (const k of Object.keys(v)) if (k !== "code" && k !== "message" && k !== "errors") fail("确认失败对象含未定义字段。");
@@ -343,7 +335,7 @@ export function parseConfirmationError(v: unknown): ConfirmationErrorWire {
   return error;
 }
 
-export function parseConfirmationResult(kind: ConfirmationBusinessKindWire, value: unknown, proposalId: string): ConfirmationSaveResultWire {
+function parseConfirmationResult(kind: ConfirmationBusinessKindWire, value: unknown, proposalId: string): ConfirmationSaveResultWire {
   const result = kind === "profile" ? parseProfileSaveResult(value) : kind === "plan" ? parsePlanSaveResult(value) : parseWorkoutSaveResult(value);
   return result.proposal_id === proposalId ? result : fail("确认结果的快照标识不一致。");
 }
@@ -395,7 +387,6 @@ export function parsePendingProposalReference(v: unknown): PendingProposalRefere
 
 export const ATTACHMENT_TOTAL_BYTES = 100_000;
 const ATTACHMENT_EXTENSIONS = ["md", "txt"] as const;
-const ATTACHMENT_WIRE_KEYS = ["attachment_id", "file_name", "size_bytes", "created_at"] as const;
 
 export function hasAttachmentExtension(fileName: string): boolean {
   const at = fileName.lastIndexOf(".");
@@ -405,19 +396,6 @@ export function requireAttachmentName(v: unknown, f: string): string {
   const text = requireNonBlank(v, f);
   return /[\\/\0:]|\.\./.test(text) ? fail(`${f} 含路径形式。`) : text;
 }
-const attachmentFields = (r: Record<string, unknown>): AttachmentWire => ({
-  attachment_id: requireUuid(r.attachment_id, "attachment_id"),
-  file_name: requireAttachmentName(r.file_name, "file_name"),
-  size_bytes: requireNonNegativeInt(r.size_bytes, "size_bytes"),
-  created_at: requireMillis(r.created_at, "created_at"),
-});
-export const parseAttachmentWire = (v: unknown): AttachmentWire => attachmentFields(obj(v, ATTACHMENT_WIRE_KEYS, "附件元数据"));
-export const parseAttachmentWireList = (v: unknown, f: string): AttachmentWire[] =>
-  uniqueList(requireArray(v, f).map(parseAttachmentWire), (x) => x.attachment_id, `${f} 含重复附件。`);
-export const parseAttachmentContent = (v: unknown): AttachmentContentWire => {
-  const r = obj(v, [...ATTACHMENT_WIRE_KEYS, "text"], "附件内容响应");
-  return { ...attachmentFields(r), text: requireText(r.text, "text") };
-};
 export function parseAttachmentInputWire(v: unknown): AttachmentInputWire {
   if (!isObject(v)) return fail("附件输入无效。");
   if (v.kind === "upload") {
@@ -430,8 +408,6 @@ export function parseAttachmentInputWire(v: unknown): AttachmentInputWire {
   }
   return fail("附件输入类型无效。");
 }
-export const parseAttachmentInputList = (v: unknown, f = "attachments"): AttachmentInputWire[] =>
-  uniqueList(requireArray(v, f).map(parseAttachmentInputWire), (x) => x.attachment_id, `${f} 含重复附件。`);
 
 const MODEL_APIS = ["openai-completions", "anthropic-messages"] as const;
 const PROVIDER_FIELDS = ["api", "base_url", "model", "api_key", "provider"] as const;

@@ -75,6 +75,7 @@ FULL_PROFILE = {
     "health_notes": None, "movement_restrictions": "避免肩部过顶",
     "height_cm": 175.5, "body_weight_kg": 70.5, "body_weight_measured_on": "2026-01-02",
     "unavailable_equipment": [], "forbidden_exercise_ids": [],
+    "gender": "male",
 }
 PREPARE_FIELDS = {"proposal_id", "profile_id", "base_profile_version", "payload"}
 SAVE_FIELDS = {"proposal_id", "profile_id", "version", "content", "saved_at"}

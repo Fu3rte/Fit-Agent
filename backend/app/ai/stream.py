@@ -204,6 +204,7 @@ async def _recovering(model: T.ModelSpec, context: T.LlmContext, options: T.Stre
     policy: T.RetryPolicy = options.get("retry_policy") or T.DEFAULT_RETRY_POLICY
     obs_factory, direct_obs = options.get("observation_factory"), options.get("observation")
     request_recovery, internal, attempt = bool(options.get("recovery")), bool(options.get("internal")), 0
+    prev_backoff_delay_ms: float | None = None
     while True:
         T.check_cancelled(signal)
         if deadline is not None and deadline.expired():
@@ -218,6 +219,8 @@ async def _recovering(model: T.ModelSpec, context: T.LlmContext, options: T.Stre
         attempt_limit, run_expires_at = attempt_start + timeouts.attempt_seconds, (deadline.expires_at if deadline is not None else float("inf"))
         start_observed_at, last_inc, got_inc, published, buffered, timed_out = None, attempt_start, False, False, [], [False]
         obs = obs_factory() if obs_factory is not None else (direct_obs if attempt == 1 else None)
+        if obs is not None and (record_attempt := getattr(obs, "record_attempt", None)) is not None:
+            record_attempt(attempt_index=attempt, backoff_delay_ms=prev_backoff_delay_ms)
         source = _observed(adapter(model, context, {**options, "observation": obs}), obs, signal, timed_out)
         try:
             iterator = source.__aiter__()
@@ -267,6 +270,7 @@ async def _recovering(model: T.ModelSpec, context: T.LlmContext, options: T.Stre
             delay = max(uniform(0.0, policy.backoff_caps[min(attempt - 1, len(policy.backoff_caps) - 1)]), _retry_after(error) or 0.0)
             if delay > policy.max_wait_seconds or (deadline is not None and delay > deadline.remaining()):
                 raise ModelServiceError("模型供应商恢复等待超过时间预算") from error
+            prev_backoff_delay_ms = delay * 1000.0
             with suppress(Exception):
                 await source.aclose()
             await _sleep_with_cancel(delay, signal, deadline, run_control)

@@ -14,9 +14,10 @@ from pydantic import (
 
 PROFILE_TEXT_FIELDS = ("goal", "experience", "environment", "availability", "health_notes", "movement_restrictions")
 PROFILE_LIST_FIELDS = ("unavailable_equipment", "forbidden_exercise_ids")
-PROFILE_FIELDS = PROFILE_TEXT_FIELDS + PROFILE_LIST_FIELDS + ("height_cm", "body_weight_kg", "body_weight_measured_on")
+PROFILE_FIELDS = PROFILE_TEXT_FIELDS + PROFILE_LIST_FIELDS + ("height_cm", "body_weight_kg", "body_weight_measured_on", "gender")
 STANDARD_UUID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 LoadConvention: TypeAlias = Literal["per_implement", "barbell_total", "machine_display", "plates_total", "per_side", "added_weight", "assistance_weight"]
+Gender: TypeAlias = Literal["male", "female"]
 ProfileTargetId: TypeAlias = Annotated[int, Field(ge=1, le=1)]
 ProposalStatus: TypeAlias = Literal["pending", "processing", "saved", "invalidated", "conflicted"]
 ProfileProposalStatus: TypeAlias = ProposalStatus
@@ -123,6 +124,7 @@ class ProfileContent(BusinessModel):
     height_cm: float = Field(gt=0)
     body_weight_kg: float = Field(gt=0)
     body_weight_measured_on: _OptDate
+    gender: Gender | None = None
     _validate_date = field_validator("body_weight_measured_on")(_check_date)
     _validate_text = field_validator(*PROFILE_TEXT_FIELDS)(_nonblank_text)
     _validate_list = field_validator(*PROFILE_LIST_FIELDS)(_unique_nonblank)

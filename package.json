@@ -9,6 +9,6 @@
         "check:timeouts:all": "node scripts/run-with-timeout.mjs 60 python scripts/check_command_timeouts.py --all"
     },
     "devDependencies": {
-        "concurrently": "^8.2.2"
+        "concurrently": "^9.2.5"
     }
 }

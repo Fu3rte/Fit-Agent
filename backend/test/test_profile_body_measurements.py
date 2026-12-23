@@ -16,6 +16,7 @@ PROFILE = {
     "health_notes": None, "movement_restrictions": None,
     "unavailable_equipment": None, "forbidden_exercise_ids": None,
     "height_cm": 175.5, "body_weight_kg": 70.25, "body_weight_measured_on": "2024-02-29",
+    "gender": None,
 }
 
 

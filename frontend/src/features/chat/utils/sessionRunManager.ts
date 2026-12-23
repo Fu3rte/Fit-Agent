@@ -2,7 +2,10 @@ import {
   createSession, getOperation, getRun, getSaveConfirmation, postClientAttempt,
   postSaveConfirmation, readSessionHistory, runReActStream, submitSteering, withdrawSteering,
 } from "@/lib/api";
-import { PLAN_QUERY_KEY, PROVIDER_QUERY_KEY, WORKOUT_QUERY_KEY, queryClient } from "@/lib/query";
+import {
+  PLAN_QUERY_KEY, PROVIDER_QUERY_KEY, WORKOUT_QUERY_KEY, queryClient,
+} from "@/lib/query";
+import { invalidateSessionObservability, type OverviewRoundSummary } from "../overview/format";
 import { NO_VALID_MODEL_CONFIG, hasValidProviderConfig } from "@/features/provider/providerConfig";
 import type {
   AttachmentWire, ConfirmationBusinessKindWire, DiscardReasonWire, EditRunBody,
@@ -35,11 +38,32 @@ type RunSnapshot = { run_id: string; request_entry_id: string; status: RunStatus
 type SteeringSnapshot = { run_id: string; steering_id: string; status: SteeringReceiveStatusWire; entry_id: string | null; reason: DiscardReasonWire | null; attachments?: AttachmentWire[] };
 type WatchHandle = { timer?: ReturnType<typeof setTimeout>; delay: number };
 
-export interface SessionRunView {
+interface SessionRunView {
   persistent: boolean; history: "loading" | "loaded" | "failed"; rounds: ReActRound[];
   operations: PendingOperation[]; busy: boolean; ready: boolean;
   confirmations: ConfirmationAttempt[]; proposals: PendingProposalReferenceWire[];
   confirming: boolean; stoppingRoundId: string | null; error?: string; retrying?: string;
+}
+
+const OBSERVABILITY_EVENTS = new Set([
+  "turn_start", "turn_end", "tool_start", "tool_execution_end", "tool_result",
+  "compaction_start", "compaction_end", "done", "error",
+]);
+
+function summarizeRounds(rounds: ReActRound[]): OverviewRoundSummary[] {
+  return rounds.map((r) => ({
+    id: r.id,
+    run_id: r.run_id,
+    request_entry_id: r.request_entry_id,
+    status: r.status,
+    started_at: r.started_at,
+    finished_at: r.finished_at,
+    error: r.error,
+    compacting: r.compaction_id !== undefined,
+    compaction_count: r.compaction_count ?? 0,
+    tool_count: r.entries.filter((e) => e.kind === "tool").length,
+    live_turns: r.live_turns ?? [],
+  }));
 }
 
 const OPERATION_POLL_MAX_MS = 30_000;
@@ -53,6 +77,8 @@ const clearWatch = (w: WatchHandle | null | undefined) => { if (w?.timer !== und
 class SessionRunRecord {
   readonly sessionId: string;
   private readonly listeners = new Set<() => void>();
+  private readonly obsListeners = new Set<() => void>();
+  private obsCache: OverviewRoundSummary[] = [];
   private readonly inquiry = new AbortController();
   private readonly appliedDeletions = new Set<string>();
   private readonly operationWatches = new Map<string, WatchHandle & { roundId: string }>();
@@ -83,6 +109,18 @@ class SessionRunRecord {
   };
   snapshot = (): SessionRunView => this.view;
 
+  // Low-frequency observability subscription (skips message_update chunks)
+  subscribeObservability = (listener: () => void): (() => void) => {
+    this.obsListeners.add(listener);
+    return () => this.obsListeners.delete(listener);
+  };
+  observabilitySnapshot = (): OverviewRoundSummary[] => this.obsCache;
+
+  private emitObservability(): void {
+    this.obsCache = summarizeRounds(this.view.rounds);
+    for (const l of [...this.obsListeners]) l();
+  }
+
   mount = (isDraft: boolean): void => {
     if (!isDraft) selectSession(this.sessionId);
     if (this.initialized) return;
@@ -101,6 +139,7 @@ class SessionRunRecord {
     this.inquiry.abort(); this.attempts.clear();
     forgetConfirmationLedger(this.sessionId);
     this.listeners.clear();
+    this.obsListeners.clear();
   }
 
   private emit(): void { for (const l of [...this.listeners]) l(); }
@@ -185,7 +224,11 @@ class SessionRunRecord {
         if (this.removed || signal.aborted || generation !== this.generation) return;
         this.applyHistory(history, mode);
         this.patch({ history: "loaded", error: undefined });
-        if (mode === "refresh") void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+        this.emitObservability();
+        if (mode === "refresh") {
+          void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+          invalidateSessionObservability(this.sessionId);
+        }
       },
       (failure: unknown) => {
         if (this.removed || signal.aborted || generation !== this.generation) return;
@@ -226,6 +269,7 @@ class SessionRunRecord {
           this.stopWatch(); this.stopOperationWatchesForRound(roundId);
           this.patch({ stoppingRoundId: null });
           this.confirmAttempts(run.run_id);
+          invalidateSessionObservability(this.sessionId);
           this.loadHistory(signal, "refresh");
         },
         (failure: unknown) => {
@@ -413,6 +457,8 @@ class SessionRunRecord {
     if (this.view.stoppingRoundId === roundId) this.patch({ stoppingRoundId: null });
     this.stopWatch();
     this.confirmAttempts(run.run_id, operationId);
+    this.emitObservability();
+    invalidateSessionObservability(this.sessionId);
   }
   private resolveRun(roundId: string, operation: PendingOperation, run: RunSnapshot): void {
     this.stopOperationWatch(operation.operation_id);
@@ -523,7 +569,12 @@ class SessionRunRecord {
           this.stopOperationWatchesForRound(operation.operation_id);
           this.patch({ busy: false, ready: true, stoppingRoundId: null });
           this.setOperations(forgetRunOperations(this.sessionId, current.run_id ?? ""));
+          this.emitObservability();
+          invalidateSessionObservability(this.sessionId);
           if (this.view.persistent) this.loadHistory(this.inquiry.signal, "refresh");
+        } else if (OBSERVABILITY_EVENTS.has(event.event)) {
+          this.emitObservability();
+          if (event.event === "compaction_end") invalidateSessionObservability(this.sessionId);
         }
       },
       current.controller.signal,
@@ -535,6 +586,7 @@ class SessionRunRecord {
         this.update(operation.operation_id, (r) => ({ ...r, run_id: headers.run_id, request_entry_id: headers.request_entry_id }));
         this.setOperations(attachOperationRun(this.sessionId, operation.operation_id, headers.run_id, headers.request_entry_id));
         void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+        this.emitObservability();
         this.patch({ ready: true });
         onSettle?.(true);
       },

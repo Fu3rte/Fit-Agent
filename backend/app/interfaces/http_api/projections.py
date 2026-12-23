@@ -22,7 +22,7 @@ _NO_CREDENTIALS = CredentialFilter(())
 def session_object(s) -> dict:
     return {"session_id": s.id, "title": s.title, "active_leaf_id": s.active_leaf_id, "created_at": s.created_at, "updated_at": s.updated_at}
 def run_object(r) -> dict:
-    return {"session_id": r.session_id, "run_id": r.id, "request_entry_id": r.request_entry_id, "last_entry_id": r.last_entry_id, "status": r.status, "started_at": r.started_at, "finished_at": r.finished_at, "error_code": r.error_code, "error_message": r.error_message, "stop_reason": r.stop_reason}
+    return {"session_id": r.session_id, "run_id": r.id, "request_entry_id": r.request_entry_id, "last_entry_id": r.last_entry_id, "status": r.status, "started_at": r.started_at, "finished_at": r.finished_at, "error_code": r.error_code, "error_message": r.error_message, "stop_reason": r.stop_reason, "stop_diagnostic": r.stop_diagnostic}
 def attachment_object(m) -> dict:
     return {"attachment_id": m.attachment_id, "file_name": m.file_name, "size_bytes": m.size_bytes, "created_at": m.created_at}
 def steering_object(s) -> dict:
@@ -50,7 +50,12 @@ def public_content(message: AssistantMessage, secrets: CredentialFilter, truncat
 def public_text_visible(content: list[dict]) -> bool:
     return any(b["type"] == "text" and b["text"] for b in content)
 def public_tool_execution_end(event: dict) -> dict:
-    return {"tool_call_id": event["tool_call_id"], "tool_name": event["name"], "content": event["content"], "is_error": event["is_error"]}
+    data = {"tool_call_id": event["tool_call_id"], "tool_name": event["name"], "content": event["content"], "is_error": event["is_error"]}
+    if "duration_ms" in event:
+        data["duration_ms"] = event["duration_ms"]
+    if "postprocess_ms" in event:
+        data["postprocess_ms"] = event["postprocess_ms"]
+    return data
 def public_tool_execution_update(tool_call_id: str, tool_name: str, content: list, is_error: bool) -> dict:
     return {"tool_call_id": tool_call_id, "tool_name": tool_name, "content": text_projection(content), "is_error": is_error}
 def public_message(message: Message) -> dict:

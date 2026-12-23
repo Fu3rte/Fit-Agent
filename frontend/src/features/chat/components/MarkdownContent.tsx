@@ -3,22 +3,45 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { stabilizeStreamingTables } from "../utils/streamingMarkdown";
 
+interface MdNode {
+  type: string;
+  value?: string;
+  children?: MdNode[];
+}
+
+// 仅在普通文本节点内将单换行转为 br，跳过 code / inlineCode
+function splitTextBreaks(node: MdNode): void {
+  if (!node.children || node.type === "code" || node.type === "inlineCode") return;
+  const next: MdNode[] = [];
+  for (const child of node.children) {
+    if (child.type === "text" && typeof child.value === "string" && child.value.includes("\n")) {
+      const parts = child.value.split(/\r?\n/);
+      parts.forEach((part, idx) => {
+        if (part.length > 0) next.push({ type: "text", value: part });
+        if (idx < parts.length - 1) next.push({ type: "break" });
+      });
+    } else {
+      splitTextBreaks(child);
+      next.push(child);
+    }
+  }
+  node.children = next;
+}
+
+const remarkSoftBreaks = () => (tree: MdNode) => {
+  splitTextBreaks(tree);
+};
+
 const table = ({ children }: { children?: ReactNode }) => (
-  <div className="my-2 w-full overflow-x-auto"><table className="w-full border-collapse text-sm">{children}</table></div>
+  <div className="assistant-table-wrap"><table>{children}</table></div>
 );
 
 export default function MarkdownContent({ text, streaming }: { text: string; streaming: boolean }) {
   return (
-    <div className="min-w-0 max-w-full [&_p]:my-1 [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted [&_pre]:p-3 [&_a]:underline">
+    <div className="assistant-markdown min-w-0 max-w-full">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          table,
-          thead: ({ children }) => <thead className="border-b border-border">{children}</thead>,
-          tr: ({ children }) => <tr className="border-b border-border last:border-0">{children}</tr>,
-          th: ({ children }) => <th className="px-2 py-1 text-left font-medium">{children}</th>,
-          td: ({ children }) => <td className="px-2 py-1 align-top">{children}</td>,
-        }}
+        remarkPlugins={[remarkGfm, remarkSoftBreaks]}
+        components={{ table }}
       >
         {streaming ? stabilizeStreamingTables(text) : text}
       </ReactMarkdown>

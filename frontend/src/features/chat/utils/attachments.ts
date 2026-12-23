@@ -14,7 +14,7 @@ function requireUtf8(bytes: Uint8Array, fileName: string): void {
   catch { throw new Error(`${fileName} 不是 UTF-8 编码的文本。`); }
 }
 
-export const attachmentBytes = (drafts: readonly AttachmentDraft[]): number => drafts.reduce((total, item) => total + item.size_bytes, 0);
+const attachmentBytes = (drafts: readonly AttachmentDraft[]): number => drafts.reduce((total, item) => total + item.size_bytes, 0);
 
 export async function readAttachmentFiles(files: readonly File[]): Promise<AttachmentDraft[]> {
   const names: string[] = [];
@@ -41,8 +41,6 @@ export function mergeAttachmentDrafts(current: readonly AttachmentDraft[], batch
   if (total > ATTACHMENT_TOTAL_BYTES) throw new Error(`附件合计 ${total} 字节，超过 ${ATTACHMENT_TOTAL_BYTES} 字节上限。`);
   return [...current, ...batch];
 }
-export const appendAttachmentFiles = async (drafts: readonly AttachmentDraft[], files: readonly File[]) =>
-  mergeAttachmentDrafts(drafts, await readAttachmentFiles(files));
 export const retainedAttachmentDrafts = (attachments: readonly AttachmentWire[]): AttachmentDraft[] =>
   attachments.map((item) => ({ attachment_id: item.attachment_id, file_name: item.file_name, size_bytes: item.size_bytes, input: { kind: "reference", attachment_id: item.attachment_id } }));
 export const attachmentInputs = (drafts: readonly AttachmentDraft[]): AttachmentInputWire[] => drafts.map((item) => item.input);

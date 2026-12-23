@@ -1,7 +1,42 @@
+from functools import lru_cache
 from threading import Lock
+
+import tiktoken
 
 MAX_MODEL_REQUESTS, MAX_RECOVERY_REQUESTS, MAX_MODEL_STEP_ATTEMPTS = 64, 4, 3
 SAFETY_MARGIN_TOKENS, CHARS_PER_TOKEN = 4096, 3.5
+DEFAULT_TOKEN_ENCODING = "o200k_base"
+ESTIMATED_IMAGE_TOKENS = 1200
+
+
+@lru_cache(maxsize=1)
+def _default_encoding() -> tiktoken.Encoding:
+    try:
+        return tiktoken.get_encoding(DEFAULT_TOKEN_ENCODING)
+    except Exception as error:
+        raise RuntimeError(
+            f"无法加载 tiktoken 编码 {DEFAULT_TOKEN_ENCODING}（离线环境请设置 TIKTOKEN_CACHE_DIR 预置编码文件）: {error}"
+        ) from error
+
+
+@lru_cache(maxsize=32)
+def token_encoding_for_model(model: str | None = None) -> tiktoken.Encoding:
+    if model:
+        try:
+            return tiktoken.encoding_for_model(model)
+        except KeyError:
+            pass
+        except Exception as error:
+            raise RuntimeError(
+                f"无法加载模型 {model} 的 tiktoken 编码（离线环境请设置 TIKTOKEN_CACHE_DIR）: {error}"
+            ) from error
+    return _default_encoding()
+
+
+def count_text_tokens(text: str, *, model: str | None = None) -> int:
+    if not text:
+        return 0
+    return len(token_encoding_for_model(model).encode(text, disallowed_special=()))
 
 class ModelRequestLimitExceeded(Exception):
     pass

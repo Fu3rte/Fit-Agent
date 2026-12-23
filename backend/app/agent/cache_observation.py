@@ -24,10 +24,35 @@ _CACHE_STATUS_TO_SPAN: dict[str, tuple[str, str | None]] = {
 def observation_directory() -> Path:
     return Path(__file__).resolve().parents[2] / "data" / "cache-observation"
 
+_SAFE_PATH_SEGMENTS = frozenset({
+    "v1", "v1beta", "v2", "api", "openai", "anthropic",
+    "chat", "completions", "messages", "responses", "models", "deployments", "engines",
+})
+
 def sanitize_endpoint(url: str) -> str:
     parts = urlsplit(url)
     host = parts.hostname or ""
     return urlunsplit((parts.scheme.lower(), f"{host}:{parts.port}" if parts.port is not None else host, parts.path.rstrip("/"), "", ""))
+
+def redact_endpoint(endpoint: str) -> str:
+    """Strip userinfo/query/fragment and mask non-standard path segments."""
+    if not endpoint:
+        return ""
+    try:
+        parts = urlsplit(endpoint)
+    except ValueError:
+        return "[redacted]"
+    host = parts.hostname or ""
+    if not host or not parts.scheme:
+        return "[redacted]"
+    netloc = f"{host}:{parts.port}" if parts.port is not None else host
+    segments = [
+        seg if seg.lower() in _SAFE_PATH_SEGMENTS else "[redacted]"
+        for seg in parts.path.split("/")
+        if seg
+    ]
+    path = "/" + "/".join(segments) if segments else ""
+    return urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
 
 def _digest(value: object) -> str:
     return sha256(json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
@@ -72,17 +97,29 @@ class ModelCallObservation(Model):
     cache_write_tokens: int | None = None
     output_tokens: int | None = None
     failure: dict | None = None
+    attempt_index: int | None = None
+    backoff_delay_ms: float | None = None
 
 class CallObservationHandle:
     def __init__(self, owner: "CacheObserver", *, call_kind: str, purpose: str, message_id: str | None, compaction_id: str | None, call_index: int, events: list[str], span: TraceSpan | None = None) -> None:
         self._owner, self._call_kind, self._purpose, self._message_id, self._compaction_id, self._call_index, self._events, self._span = owner, call_kind, purpose, message_id, compaction_id, call_index, events, span
         self._record, self._finished = None, False
+        self._attempt_index: int | None = None
+        self._backoff_delay_ms: float | None = None
     @property
     def finished(self) -> bool:
         return self._finished
     def record_first_text(self) -> None:
         if self._span is not None:
             self._span.record_first_text()
+    def record_attempt(self, *, attempt_index: int, backoff_delay_ms: float | None = None) -> None:
+        if type(attempt_index) is not int or attempt_index < 1:
+            raise ValueError("attempt_index 必须为正整数")
+        if backoff_delay_ms is not None and backoff_delay_ms < 0:
+            raise ValueError("backoff_delay_ms 必须为非负数")
+        self._attempt_index, self._backoff_delay_ms = attempt_index, backoff_delay_ms
+        if self._span is not None:
+            self._span.set_attributes({"attempt_count": attempt_index})
     def observe(self, request: dict, model: ModelSpec) -> None:
         if self._record is not None:
             raise ValueError("同一次真实调用不能重复观测请求")
@@ -98,7 +135,7 @@ class CallObservationHandle:
             events.extend(tag for cond, tag in ((prev["system_hash"] != system_hash, "system_change"), (prev["tools_hash"] != tools_hash, "tools_change"), ((prev["provider"], prev["model"]) != (model.provider, model.id), "model_switch")) if cond)
             category = RESET_CALL if (diff == 0 or (RESET_EVENTS & set(events))) else APPEND_CALL
         obs_id = uuid4().hex
-        self._record = ModelCallObservation(observation_id=obs_id, recorded_at=time_ns() // 1_000_000, api=model.api, provider=model.provider, model=model.id, endpoint=sanitize_endpoint(model.base_url), session_id=owner.session_id, run_id=owner.run_id, message_id=self._message_id, compaction_id=self._compaction_id, call_kind=self._call_kind, call_index=self._call_index, category=category, system_hash=system_hash, tools_hash=tools_hash, message_fingerprints=fps, first_difference_index=diff, known_events=list(dict.fromkeys(events)), status="pending")
+        self._record = ModelCallObservation(observation_id=obs_id, recorded_at=time_ns() // 1_000_000, api=model.api, provider=model.provider, model=model.id, endpoint=sanitize_endpoint(model.base_url), session_id=owner.session_id, run_id=owner.run_id, message_id=self._message_id, compaction_id=self._compaction_id, call_kind=self._call_kind, call_index=self._call_index, category=category, system_hash=system_hash, tools_hash=tools_hash, message_fingerprints=fps, first_difference_index=diff, known_events=list(dict.fromkeys(events)), status="pending", attempt_index=self._attempt_index, backoff_delay_ms=self._backoff_delay_ms)
         owner.record_chain(key, model, system_hash, tools_hash, fps, obs_id)
     def finish(self, usage: Usage | None, status: str) -> None:
         if not self._finished:
@@ -112,6 +149,10 @@ class CallObservationHandle:
         if (record := self._record) is None:
             return
         update: dict = {"status": status, **({"failure": failure} if failure is not None else {})}
+        if self._attempt_index is not None:
+            update["attempt_index"] = self._attempt_index
+        if self._backoff_delay_ms is not None:
+            update["backoff_delay_ms"] = self._backoff_delay_ms
         if usage is not None:
             update.update(input_tokens=int(usage.input), cache_read_tokens=int(usage.cache_read), cache_write_tokens=int(usage.cache_write), output_tokens=int(usage.output))
         self._record = record.model_copy(update=update)
@@ -120,9 +161,29 @@ class CallObservationHandle:
         finally:
             if self._span is not None:
                 span_status, stop_reason = _CACHE_STATUS_TO_SPAN.get(status, ("failed", None))
-                attrs: dict[str, object] = {} if stop_reason is None else {"stop_reason": stop_reason}
+                attrs: dict[str, object] = {
+                    "observation_id": self._record.observation_id,
+                    "cache_category": self._record.category,
+                    "cache_events": list(self._record.known_events),
+                }
+                if stop_reason is not None:
+                    attrs["stop_reason"] = stop_reason
+                if self._record.first_difference_index is not None:
+                    attrs["first_difference_index"] = self._record.first_difference_index
+                if self._attempt_index is not None:
+                    attrs["attempt_count"] = self._attempt_index
                 if usage is not None:
-                    attrs.update(input_tokens=int(usage.input), output_tokens=int(usage.output), cache_read_tokens=int(usage.cache_read), cache_write_tokens=int(usage.cache_write))
+                    attrs.update(
+                        input_tokens=int(usage.input),
+                        output_tokens=int(usage.output),
+                        cache_read_tokens=int(usage.cache_read),
+                        cache_write_tokens=int(usage.cache_write),
+                        total_tokens=int(usage.total_tokens),
+                    )
+                    if "reasoning" in usage.model_fields_set and usage.reasoning is not None:
+                        attrs["reasoning_tokens"] = int(usage.reasoning)
+                    if "cache_write_1h" in usage.model_fields_set and usage.cache_write_1h is not None:
+                        attrs["cache_write_1h_tokens"] = int(usage.cache_write_1h)
                 self._span.set_attributes(attrs)
                 self._span.set_status(span_status)
 
@@ -169,6 +230,32 @@ def _read_records(path: Path) -> list[ModelCallObservation]:
 def read_observations(directory: Path | str | None = None) -> list[ModelCallObservation]:
     root = Path(directory) if directory is not None else observation_directory()
     return [rec for path in sorted(root.glob("*.jsonl")) for rec in _read_records(path)] if root.exists() else []
+
+def read_session_observations(
+    session_id: str,
+    *,
+    run_id: str | None = None,
+    directory: Path | str | None = None,
+    contains: Callable[[object], bool] | None = None,
+) -> list[ModelCallObservation]:
+    """Read redacted observations for a session, backwards-compatible with older JSONL lines."""
+    if not session_id or Path(session_id).name != session_id or session_id in {".", ".."}:
+        raise ValueError("非法 session_id")
+    root = Path(directory) if directory is not None else observation_directory()
+    path = root / f"{session_id}.jsonl"
+    if not path.exists():
+        return []
+    records: list[ModelCallObservation] = []
+    for rec in _read_records(path):
+        if rec.session_id != session_id:
+            continue
+        if run_id is not None and rec.run_id != run_id:
+            continue
+        redacted = rec.model_copy(update={"endpoint": redact_endpoint(rec.endpoint)})
+        if contains is not None and contains(redacted.model_dump()):
+            continue
+        records.append(redacted)
+    return sorted(records, key=lambda r: (r.call_index, r.recorded_at))
 
 def _usage_totals(records: Sequence[ModelCallObservation]) -> dict:
     available = [r for r in records if r.input_tokens is not None]

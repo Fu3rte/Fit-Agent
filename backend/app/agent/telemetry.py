@@ -22,7 +22,9 @@ ROOT_SPAN_NAMES, RETENTION_DAYS, SCHEMA_VERSION = ("agent_run", "confirmation"),
 _RETENTION_MS = RETENTION_DAYS * 86_400_000
 _CONTROLLED_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _Measure = Annotated[float, P.Field(ge=0, allow_inf_nan=False)]
+_Temp = Annotated[float, P.Field(allow_inf_nan=False)]
 _Token = Annotated[int, P.Field(ge=0)]
+_Count = Annotated[int, P.Field(ge=0)]
 _Text = Annotated[str, P.Field(min_length=1)]
 _TraceId = Annotated[str, P.Field(pattern=r"^[0-9a-f]{32}$")]
 _Uuid = Annotated[str, P.Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
@@ -32,22 +34,91 @@ SpanName = StrEnum("SpanName", {n: n for n in ("agent_run", "turn", "model", "to
 SpanStatus = StrEnum("SpanStatus", {n: n for n in ("completed", "failed", "cancelled")})
 
 class _Attrs(P.BaseModel):
-    model_config = P.ConfigDict(extra="forbid")
+    model_config = P.ConfigDict(extra="forbid", frozen=True)
 
 def _attr_model(name: str, **fields):
     return P.create_model(name, __base__=_Attrs, **{k: (v, None) for k, v in fields.items()})
 
-AgentRunAttributes = _attr_model("AgentRunAttributes", first_text_ms=_Measure | None)
-TurnAttributes = _attr_model("TurnAttributes")
+AgentRunAttributes = _attr_model(
+    "AgentRunAttributes",
+    first_text_ms=_Measure | None,
+    request_budget_used=_Count | None,
+    recovery_budget_used=_Count | None,
+    context_window=_Token | None,
+    model_calls=_Count | None,
+    turn_count=_Count | None,
+    origin=_Text | None,
+)
+TurnAttributes = _attr_model(
+    "TurnAttributes",
+    turn_id=_Text | None,
+    turn_index=_Count | None,
+    tool_batch_wait_ms=_Measure | None,
+    tool_prepare_started_at_ms=_Measure | None,
+    tool_first_result_ms=_Measure | None,
+    tool_finalized_ms=_Measure | None,
+)
 ModelAttributes = _attr_model(
-    "ModelAttributes", provider=_Text | None, model=_Text | None,
+    "ModelAttributes",
+    provider=_Text | None,
+    model=_Text | None,
     call_kind=Literal["normal", "history_summary", "turn_prefix_summary"] | None,
     stop_reason=Literal["stop", "length", "toolUse", "error", "aborted"] | None,
-    first_text_ms=_Measure | None, input_tokens=_Token | None, output_tokens=_Token | None,
-    cache_read_tokens=_Token | None, cache_write_tokens=_Token | None,
+    first_text_ms=_Measure | None,
+    input_tokens=_Token | None,
+    output_tokens=_Token | None,
+    cache_read_tokens=_Token | None,
+    cache_write_tokens=_Token | None,
+    message_id=_Text | None,
+    compaction_id=_Text | None,
+    attempt_count=_Count | None,
+    max_tokens=_Token | None,
+    temperature=_Temp | None,
+    # reasoning_tokens is a subset of output_tokens; cache_write_1h_tokens is a subset of cache_write_tokens.
+    reasoning_tokens=_Token | None,
+    cache_write_1h_tokens=_Token | None,
+    total_tokens=_Token | None,
+    raw_stop_reason=_Text | None,
+    response_model=_Text | None,
+    response_id=_Text | None,
+    context_window=_Token | None,
+    reserve_tokens=_Token | None,
+    context_tokens_estimated=_Token | None,
+    instructions_and_tools_tokens=_Token | None,
+    conversation_tokens=_Token | None,
+    cache_category=Literal["first", "append", "summary", "reset"] | None,
+    first_difference_index=_Count | None,
+    cache_events=list[str] | None,
+    observation_id=_Text | None,
 )
-ToolAttributes = _attr_model("ToolAttributes", tool_call_id=_Text | None, tool_name=_Text | None, execution_ms=_Measure | None, postprocess_ms=_Measure | None)
-CompactionAttributes = _attr_model("CompactionAttributes", reason=Literal["threshold", "overflow"] | None)
+ToolAttributes = _attr_model(
+    "ToolAttributes",
+    tool_call_id=_Text | None,
+    tool_name=_Text | None,
+    execution_ms=_Measure | None,
+    postprocess_ms=_Measure | None,
+    execution_mode=Literal["parallel", "sequential"] | None,
+    is_error=bool | None,
+    error_code=_ErrorCode | None,
+    truncated=bool | None,
+    output_chars=_Count | None,
+    permission_decision=Literal["allow", "block", "check_failed", "not_required"] | None,
+    block_reason=_Text | None,
+)
+CompactionAttributes = _attr_model(
+    "CompactionAttributes",
+    reason=Literal["threshold", "overflow"] | None,
+    compaction_id=_Text | None,
+    tokens_before=_Token | None,
+    tokens_after=_Token | None,
+    context_window=_Token | None,
+    reserve_tokens=_Token | None,
+    keep_recent_tokens=_Token | None,
+    is_split_turn=bool | None,
+    first_kept_entry_id=_Text | None,
+    summarized_entry_count=_Count | None,
+    previous_compaction_id=_Text | None,
+)
 ConfirmationAttributes = _attr_model("ConfirmationAttributes", business_kind=Literal["profile", "plan", "workout"] | None)
 
 _ATTRIBUTE_MODELS: dict[SpanName, type[P.BaseModel]] = {

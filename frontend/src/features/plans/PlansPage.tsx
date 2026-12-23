@@ -27,7 +27,7 @@ export default function PlansPage() {
           <CardHeader><CardTitle>当前计划</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-4" aria-busy={current.isFetching}>
             {current.isError && <p role="alert" className="text-sm text-destructive">{current.error.message}</p>}
-            {current.data !== undefined && (current.data.id === null
+            {current.data !== undefined && (current.data.id === null || current.data.content === null
               ? <p role="status" className="text-sm">没有当前计划。</p>
               : <PlanFields content={current.data.content} />)}
           </CardContent>

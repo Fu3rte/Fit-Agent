@@ -27,6 +27,7 @@ dependencies = [
     "opentelemetry-sdk>=1.45.1,<2",
     "cryptography>=42",
     "segno>=1.6",
+    "tiktoken>=0.14.0",
 ]
 
 # 源码以 backend/ 下的 app namespace package 直接导入。

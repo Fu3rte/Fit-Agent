@@ -31,7 +31,7 @@ from app.domain.session.errors import (
     SessionMismatch,
     SessionNotFound,
 )
-from app.interfaces.http_api.contracts import PathUUID
+from app.interfaces.http_api.contracts import ClientAttemptReceiptResponse, PathUUID
 from app.interfaces.http_api.errors import NO_STORE, reject
 
 logger = logging.getLogger(__name__)
@@ -100,7 +100,11 @@ def _fingerprint(payload: ClientAttemptPayload, run_id: str) -> str:
     return sha256(json.dumps(payload.model_copy(update={"run_id": run_id}).model_dump(), sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")).hexdigest()
 def _receipt(status_code: int, status: str, observation_id: str, *, reason: str | None = None) -> JSONResponse:
     return JSONResponse({"status": status, "observation_id": observation_id, **({"reason": reason} if reason is not None else {})}, status_code, headers=NO_STORE)
-@router.post("/api/agent/client-attempts")
+@router.post(
+    "/api/agent/client-attempts",
+    response_model=ClientAttemptReceiptResponse,
+    responses={202: {"model": ClientAttemptReceiptResponse}},
+)
 async def record_client_attempt(payload: ClientAttemptPayload, request: Request):
     received_at_ms, started_at, app = now_ms(), monotonic(), request.app
     try:

@@ -3,11 +3,17 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import make_dataclass
-from math import ceil
 from threading import Event
 from time import time_ns
 
-from app.agent.budget import CHARS_PER_TOKEN, SAFETY_MARGIN_TOKENS, RequestBudget
+import pydantic as P
+
+from app.agent.budget import (
+    ESTIMATED_IMAGE_TOKENS,
+    SAFETY_MARGIN_TOKENS,
+    RequestBudget,
+    count_text_tokens,
+)
 from app.agent.cache_observation import (
     HISTORY_SUMMARY_CALL,
     TURN_PREFIX_SUMMARY_CALL,
@@ -25,8 +31,6 @@ from app.domain.session import models as SM
 
 RESERVE_TOKENS, KEEP_RECENT_TOKENS = 16384, 20000
 HISTORY_SUMMARY_RATIO, TURN_PREFIX_SUMMARY_RATIO = 0.8, 0.5
-ESTIMATED_IMAGE_CHARS = 4800
-ESTIMATED_IMAGE_TOKENS = ESTIMATED_IMAGE_CHARS // 4
 _COMPACTION_REASON: ContextVar[str] = ContextVar("compaction_reason", default="threshold")
 
 SUMMARIZATION_SYSTEM_PROMPT = "你是上下文摘要助手。读取用户与助手的历史对话，按指定格式输出结构化上下文检查点摘要。不要继续对话，不要回答历史中的任何问题，只输出摘要。"
@@ -65,41 +69,59 @@ DEFAULT_SETTINGS = CompactionSettings()
 ContextUsageEstimate = make_dataclass("ContextUsageEstimate", [("tokens", int), ("usage_tokens", int), ("trailing_tokens", int), ("last_usage_index", int | None)], frozen=True)
 EffectiveContext = make_dataclass("EffectiveContext", [("messages", list[M.Message]), ("source_entry_ids", list[str])], frozen=True)
 CutPointResult = make_dataclass("CutPointResult", [("first_kept_entry_index", int), ("turn_start_index", int), ("is_split_turn", bool)], frozen=True)
-CompactionPreparation = make_dataclass("CompactionPreparation", [("first_kept_entry_id", str), ("messages_to_summarize", list[M.Message]), ("turn_prefix_messages", list[M.Message]), ("is_split_turn", bool), ("tokens_before", int), ("previous_summary", str | None), ("attachments", list[SM.CompactionAttachmentReference])], frozen=True)
+CompactionPreparation = make_dataclass("CompactionPreparation", [("first_kept_entry_id", str), ("messages_to_summarize", list[M.Message]), ("turn_prefix_messages", list[M.Message]), ("is_split_turn", bool), ("tokens_before", int), ("previous_summary", str | None), ("attachments", list[SM.CompactionAttachmentReference]), ("summarized_entry_count", int, 0), ("previous_compaction_id", str | None, None)], frozen=True)
 CompactionSummaryResult = make_dataclass("CompactionSummaryResult", [("summary", str), ("usage", M.Usage)], frozen=True)
 
-def _text_tokens(chars: int) -> int:
-    return ceil(chars / CHARS_PER_TOKEN)
+class ContextWindowBreakdown(P.BaseModel):
+    model_config = P.ConfigDict(extra="forbid", frozen=True)
+    context_window: int = P.Field(gt=0)
+    reserve_tokens: int = P.Field(ge=0)
+    keep_recent_tokens: int = P.Field(ge=0)
+    instructions_and_tools_tokens: int = P.Field(ge=0)
+    conversation_tokens: int = P.Field(ge=0)
+    free_tokens: int = P.Field(ge=0)
+    used_tokens: int = P.Field(ge=0)
+    used_percent: float = P.Field(ge=0, allow_inf_nan=False)
+    is_estimate: bool
 
-def _content_parts(content) -> tuple[int, int]:
+def _content_text_and_images(content) -> tuple[str, int]:
     if isinstance(content, str):
-        return len(content), 0
-    return sum(len(b.text) for b in content if isinstance(b, M.TextContent)), sum(ESTIMATED_IMAGE_TOKENS for b in content if isinstance(b, M.ImageContent))
+        return content, 0
+    return "".join(b.text for b in content if isinstance(b, M.TextContent)), sum(ESTIMATED_IMAGE_TOKENS for b in content if isinstance(b, M.ImageContent))
 
 def _content_text(content) -> str:
     return content if isinstance(content, str) else "".join(b.text for b in content if isinstance(b, M.TextContent))
 
-def estimate_tokens(message: M.Message) -> int:
+def estimate_tokens(message: M.Message, *, model: str | None = None) -> int:
     if isinstance(message, M.SystemMessage):
-        chars, images = _content_parts(message.content)
-        chars += sum(len(v) for v in (message.sections or {}).values() if v)
+        text, images = _content_text_and_images(message.content)
+        parts = [text] if text else []
+        parts.extend(v for v in (message.sections or {}).values() if v)
         if message.tools_added is not None:
-            chars += len(json.dumps([t.model_dump(exclude_unset=True, mode="json") for t in message.tools_added], ensure_ascii=False, allow_nan=False))
-        return images + _text_tokens(chars)
+            parts.append(json.dumps([t.model_dump(exclude_unset=True, mode="json") for t in message.tools_added], ensure_ascii=False, allow_nan=False))
+        return images + sum(count_text_tokens(p, model=model) for p in parts)
     if isinstance(message, (M.UserMessage, M.ToolResultMessage)):
-        chars, images = _content_parts(message.content)
-        return images + _text_tokens(chars)
+        text, images = _content_text_and_images(message.content)
+        return images + count_text_tokens(text, model=model)
     if isinstance(message, M.AssistantMessage):
-        chars = sum(len(b.text) if isinstance(b, M.TextContent) else len(b.thinking) if isinstance(b, M.ThinkingContent) else len(b.name) + len(json.dumps(b.arguments, ensure_ascii=False, allow_nan=False)) if isinstance(b, M.ToolCall) else 0 for b in message.content)
-        return _text_tokens(chars)
+        tokens = 0
+        for b in message.content:
+            if isinstance(b, M.TextContent):
+                tokens += count_text_tokens(b.text, model=model)
+            elif isinstance(b, M.ThinkingContent):
+                tokens += count_text_tokens(b.thinking, model=model)
+            elif isinstance(b, M.ToolCall):
+                tokens += count_text_tokens(b.name, model=model) + count_text_tokens(json.dumps(b.arguments, ensure_ascii=False, allow_nan=False), model=model)
+        return tokens
+    return 0
 
 def calculate_context_tokens(usage: M.Usage) -> int:
     return usage.total_tokens or (usage.input + usage.output + usage.cache_read + usage.cache_write)
 
-def _estimate_all(messages: Sequence[M.Message]) -> int:
-    return sum(estimate_tokens(m) for m in messages)
+def _estimate_all(messages: Sequence[M.Message], *, model: str | None = None) -> int:
+    return sum(estimate_tokens(m, model=model) for m in messages)
 
-def estimate_context_tokens(messages: Sequence[M.Message]) -> ContextUsageEstimate:
+def estimate_context_tokens(messages: Sequence[M.Message], *, model: str | None = None) -> ContextUsageEstimate:
     # A later-timestamped prefix message invalidates earlier assistant usage as a projection baseline.
     latest_prefix, applicable = float("-inf"), None
     for index, msg in enumerate(messages):
@@ -108,11 +130,57 @@ def estimate_context_tokens(messages: Sequence[M.Message]) -> ContextUsageEstima
             applicable = (index, usage)
         latest_prefix = max(latest_prefix, msg.timestamp)
     if applicable is None:
-        total = _estimate_all(messages)
+        total = _estimate_all(messages, model=model)
         return ContextUsageEstimate(total, 0, total, None)
     idx, usage = applicable
-    usage_tokens, trailing = calculate_context_tokens(usage), _estimate_all(messages[idx + 1:])
+    usage_tokens, trailing = calculate_context_tokens(usage), _estimate_all(messages[idx + 1:], model=model)
     return ContextUsageEstimate(usage_tokens + trailing, usage_tokens, trailing, idx)
+
+def estimate_context_breakdown(
+    messages: Sequence[M.Message],
+    *,
+    context_window: int,
+    reserve_tokens: int = RESERVE_TOKENS,
+    keep_recent_tokens: int = KEEP_RECENT_TOKENS,
+    model: str | None = None,
+    usage_override: M.Usage | None = None,
+) -> ContextWindowBreakdown:
+    """Split context usage into instructions/tools (SystemMessage) and conversation without double counting."""
+    if type(context_window) is not int or context_window <= 0:
+        raise ValueError("context_window 必须为正整数")
+    if type(reserve_tokens) is not int or reserve_tokens < 0:
+        raise ValueError("reserve_tokens 必须为非负整数")
+    if type(keep_recent_tokens) is not int or keep_recent_tokens < 0:
+        raise ValueError("keep_recent_tokens 必须为非负整数")
+    raw_instructions = sum(estimate_tokens(m, model=model) for m in messages if m.role == "system")
+    raw_conversation = sum(estimate_tokens(m, model=model) for m in messages if m.role != "system")
+    raw_total = raw_instructions + raw_conversation
+    if usage_override is not None and (override_tokens := calculate_context_tokens(usage_override)) > 0:
+        used_tokens, is_estimate = int(override_tokens), False
+    else:
+        est = estimate_context_tokens(messages, model=model)
+        if est.last_usage_index is not None:
+            used_tokens, is_estimate = int(est.tokens), est.trailing_tokens > 0
+        else:
+            used_tokens, is_estimate = raw_total, True
+    if raw_total == used_tokens:
+        inst, conv = raw_instructions, raw_conversation
+    elif raw_total > 0:
+        inst = min(used_tokens, round(used_tokens * raw_instructions / raw_total))
+        conv = used_tokens - inst
+    else:
+        inst, conv = 0, used_tokens
+    return ContextWindowBreakdown(
+        context_window=context_window,
+        reserve_tokens=reserve_tokens,
+        keep_recent_tokens=keep_recent_tokens,
+        instructions_and_tools_tokens=inst,
+        conversation_tokens=conv,
+        free_tokens=max(0, context_window - used_tokens),
+        used_tokens=used_tokens,
+        used_percent=round(used_tokens * 100.0 / context_window, 1),
+        is_estimate=is_estimate,
+    )
 
 def should_compact(context_tokens: int, context_window: int, reserve_tokens: int) -> bool:
     if type(context_tokens) is not int or context_tokens < 0:
@@ -195,20 +263,20 @@ def build_effective_context(path: Sequence[SM.SessionEntry]) -> EffectiveContext
             source_entry_ids.append(entry.id)
     return EffectiveContext(messages, source_entry_ids)
 
-def estimate_projected_context_tokens(context: EffectiveContext, path: Sequence[SM.SessionEntry]) -> ContextUsageEstimate:
+def estimate_projected_context_tokens(context: EffectiveContext, path: Sequence[SM.SessionEntry], *, model: str | None = None) -> ContextUsageEstimate:
     if len(context.messages) != len(context.source_entry_ids):
         raise ValueError("消息与来源 ID 数量不一致")
     entry_indices = {entry.id: i for i, entry in enumerate(path)}
     for entry_id in context.source_entry_ids:
         if entry_id not in entry_indices:
             raise ValueError(f"来源节点 {entry_id} 不在当前路径")
-    estimate = estimate_context_tokens(context.messages)
+    estimate = estimate_context_tokens(context.messages, model=model)
     if estimate.last_usage_index is not None and entry_indices[context.source_entry_ids[estimate.last_usage_index]] > _last_compaction_index(path):
         return estimate
-    total = _estimate_all(context.messages)
+    total = _estimate_all(context.messages, model=model)
     return ContextUsageEstimate(total, 0, total, None)
 
-def find_cut_point(path: Sequence[SM.SessionEntry], start_index: int, end_index: int, keep_recent_tokens: int) -> CutPointResult:
+def find_cut_point(path: Sequence[SM.SessionEntry], start_index: int, end_index: int, keep_recent_tokens: int, *, model: str | None = None) -> CutPointResult:
     if type(keep_recent_tokens) is not int or keep_recent_tokens <= 0:
         raise ValueError("keep_recent_tokens 必须为正整数")
     cut_points = [i for i in range(start_index, end_index) if any(m.role in {"user", "assistant"} for m in _entry_messages(path[i]))]
@@ -216,7 +284,7 @@ def find_cut_point(path: Sequence[SM.SessionEntry], start_index: int, end_index:
         raise NoCutPoint("当前路径没有合法切点")
     accumulated, cut_index = 0, cut_points[0]
     for i in range(end_index - 1, start_index - 1, -1):
-        if tokens := sum(estimate_tokens(m) for m in _counted_messages(path[i])):
+        if tokens := sum(estimate_tokens(m, model=model) for m in _counted_messages(path[i])):
             accumulated += tokens
             if accumulated >= keep_recent_tokens:
                 cut_index = next((c for c in cut_points if c >= i), cut_points[-1])
@@ -251,7 +319,7 @@ def prepare_compaction(path: Sequence[SM.SessionEntry], context_window: int, max
     if not entries[kept].id:
         raise NoCutPoint("第一保留节点缺少真实身份")
     context = build_effective_context(path)
-    return CompactionPreparation(entries[kept].id, summarize, prefix, cut.is_split_turn, estimate_projected_context_tokens(context, path).tokens, previous.summary if previous is not None else None, _collect_attachments(entries[start:kept], previous))
+    return CompactionPreparation(entries[kept].id, summarize, prefix, cut.is_split_turn, estimate_projected_context_tokens(context, path).tokens, previous.summary if previous is not None else None, _collect_attachments(entries[start:kept], previous), max(0, kept - start), previous.id if previous is not None else None)
 
 def serialize_conversation(messages: Sequence[M.Message]) -> str:
     parts: list[str] = []
@@ -276,11 +344,11 @@ def _summary_prompt(messages: Sequence[M.Message], *, previous_summary: str | No
     body = f"<conversation>\n{conv}\n</conversation>\n\n"
     return f"{body}<previous-summary>\n{previous_summary}\n</previous-summary>\n\n{UPDATE_SUMMARIZATION_PROMPT}" if previous_summary else body + SUMMARIZATION_PROMPT
 
-def _summary_input_tokens(prompt: str) -> int:
-    return _text_tokens(len(SUMMARIZATION_SYSTEM_PROMPT)) + _text_tokens(len(prompt))
+def _summary_input_tokens(prompt: str, *, model: str | None = None) -> int:
+    return count_text_tokens(SUMMARIZATION_SYSTEM_PROMPT, model=model) + count_text_tokens(prompt, model=model)
 
-def estimate_summary_input_tokens(messages: Sequence[M.Message], *, previous_summary: str | None = None, turn_prefix: bool = False) -> int:
-    return _summary_input_tokens(_summary_prompt(messages, previous_summary=previous_summary, turn_prefix=turn_prefix))
+def estimate_summary_input_tokens(messages: Sequence[M.Message], *, previous_summary: str | None = None, turn_prefix: bool = False, model: str | None = None) -> int:
+    return _summary_input_tokens(_summary_prompt(messages, previous_summary=previous_summary, turn_prefix=turn_prefix), model=model)
 
 def _validated_summary(message: M.AssistantMessage, label: str) -> CompactionSummaryResult:
     if message.stop_reason in {"error", "length", "aborted"}:
@@ -298,20 +366,55 @@ async def _call_summary(messages: Sequence[M.Message], model: ModelSpec, api_key
     prompt = _summary_prompt(messages, previous_summary=previous_summary, turn_prefix=turn_prefix)
     if type(model.max_tokens) is not int or model.max_tokens <= 0:
         raise ValueError("模型输出能力必须为正整数")
-    max_tokens, input_tokens = min(int(settings.reserve_tokens * ratio), model.max_tokens), _summary_input_tokens(prompt)
+    max_tokens, input_tokens = min(int(settings.reserve_tokens * ratio), model.max_tokens), _summary_input_tokens(prompt, model=model.id)
     if input_tokens + max_tokens + SAFETY_MARGIN_TOKENS > model.context_window:
         raise ContextBudgetExceeded(f"{label}输入 {input_tokens}、输出额度 {max_tokens} 与安全余量 {SAFETY_MARGIN_TOKENS} 超过模型上下文 {model.context_window}")
     if budget is None:
         raise ValueError(f"{label}缺少共享请求预算，无法计数")
     budget.ensure_available(recovery=recovery)
     kind = TURN_PREFIX_SUMMARY_CALL if turn_prefix else HISTORY_SUMMARY_CALL
+    start_attrs: dict[str, object] = {
+        "provider": model.provider,
+        "model": model.id,
+        "call_kind": kind,
+        "max_tokens": max_tokens,
+        "context_window": model.context_window,
+        "reserve_tokens": settings.reserve_tokens,
+        "context_tokens_estimated": input_tokens,
+        "instructions_and_tools_tokens": count_text_tokens(SUMMARIZATION_SYSTEM_PROMPT, model=model.id),
+        "conversation_tokens": count_text_tokens(prompt, model=model.id),
+        **({"compaction_id": compaction_id} if compaction_id is not None else {}),
+    }
     async def summary_op(summary_span: TraceSpan) -> M.AssistantMessage:
         options: StreamOptions = {"api_key": api_key, "signal": signal, "deadline": deadline, "budget": budget, "recovery": recovery, "run_control": run_control, "max_tokens": max_tokens}
         if observation is not None:
             options["observation_factory"] = lambda: observation.start_call(kind, compaction_id=compaction_id, span=summary_span)
         ts = time_ns() // 1_000_000
-        return await complete(model, {"messages": [M.SystemMessage(role="system", content=SUMMARIZATION_SYSTEM_PROMPT, timestamp=ts), M.UserMessage(role="user", content=prompt, timestamp=ts)]}, options)
-    message = await (parent if parent is not None else TraceSpan()).start_span("model", {"provider": model.provider, "model": model.id, "call_kind": kind}, summary_op)
+        result_msg = await complete(model, {"messages": [M.SystemMessage(role="system", content=SUMMARIZATION_SYSTEM_PROMPT, timestamp=ts), M.UserMessage(role="user", content=prompt, timestamp=ts)]}, options)
+        finish_attrs: dict[str, object] = {}
+        if result_msg.stop_reason != "pending":
+            finish_attrs["stop_reason"] = result_msg.stop_reason
+        if result_msg.raw_stop_reason is not None:
+            finish_attrs["raw_stop_reason"] = result_msg.raw_stop_reason
+        if result_msg.response_model is not None:
+            finish_attrs["response_model"] = result_msg.response_model
+        if result_msg.response_id is not None:
+            finish_attrs["response_id"] = result_msg.response_id
+        if result_msg.usage is not None:
+            finish_attrs.update(
+                input_tokens=int(result_msg.usage.input),
+                output_tokens=int(result_msg.usage.output),
+                cache_read_tokens=int(result_msg.usage.cache_read),
+                cache_write_tokens=int(result_msg.usage.cache_write),
+                total_tokens=int(result_msg.usage.total_tokens),
+            )
+            if "reasoning" in result_msg.usage.model_fields_set and result_msg.usage.reasoning is not None:
+                finish_attrs["reasoning_tokens"] = int(result_msg.usage.reasoning)
+            if "cache_write_1h" in result_msg.usage.model_fields_set and result_msg.usage.cache_write_1h is not None:
+                finish_attrs["cache_write_1h_tokens"] = int(result_msg.usage.cache_write_1h)
+        summary_span.set_attributes(finish_attrs)
+        return result_msg
+    message = await (parent if parent is not None else TraceSpan()).start_span("model", start_attrs, summary_op)
     check_cancelled(signal)
     return _validated_summary(message, label)
 

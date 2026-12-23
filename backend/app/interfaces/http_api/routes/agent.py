@@ -32,7 +32,10 @@ from app.interfaces.http_api.contracts import (
     PathUUID,
     RegeneratePayload,
     RunRequest,
+    SendResultResponse,
+    SteeringReceiveResponse,
     SteeringRequest,
+    SteeringWithdrawResponse,
     WithdrawRequest,
 )
 from app.interfaces.http_api.errors import (
@@ -83,7 +86,16 @@ async def launch_run(request: Request, *, session_id: str, operation_id: str, or
         reject(503, "capacity_exceeded", "当前已有任务执行中，请稍后重试。")
     except SessionError as exc:
         reject_session_error(exc)
-@router.post("/api/agent/run")
+_AGENT_STREAM_RESPONSES: dict[int | str, dict[str, object]] = {
+    200: {
+        "content": {
+            "text/event-stream": {"schema": {"type": "string"}},
+        },
+    },
+}
+
+
+@router.post("/api/agent/run", response_model=SendResultResponse, responses=_AGENT_STREAM_RESPONSES)
 async def run(payload: RunRequest, request: Request):
     check_workout_query(request, set())
     sid, oid, req = str(payload.session_id), str(payload.operation_id), SendRequest(text=payload.request, attachments=payload.attachments)
@@ -91,7 +103,7 @@ async def run(payload: RunRequest, request: Request):
         sys_msg = SystemMessage(role="system", content=build_system_prompt(), tools_added=[t.definition() for t in tools.values()] + business_tool_declarations(), timestamp=time_ns() // 1_000_000)
         return await svc.accept_send(SendCommand(operation_id=oid, session_id=sid, request=req), system_message=sys_msg, credentials=secrets)
     return await launch_run(request, session_id=sid, operation_id=oid, origin="send", accept=accept, operation_request=req)
-@router.post("/api/agent/edit")
+@router.post("/api/agent/edit", response_model=SendResultResponse, responses=_AGENT_STREAM_RESPONSES)
 async def edit(payload: EditPayload, request: Request):
     check_workout_query(request, set())
     sid, oid = str(payload.session_id), str(payload.operation_id)
@@ -100,7 +112,7 @@ async def edit(payload: EditPayload, request: Request):
         async with request.app.state.replacements.register(sid):
             return await svc.accept_edit(EditCommand(operation_id=oid, session_id=sid, request=req), credentials=secrets)
     return await launch_run(request, session_id=sid, operation_id=oid, origin="edit", accept=accept, operation_request=req)
-@router.post("/api/agent/regenerate")
+@router.post("/api/agent/regenerate", response_model=SendResultResponse, responses=_AGENT_STREAM_RESPONSES)
 async def regenerate(payload: RegeneratePayload, request: Request):
     check_workout_query(request, set())
     sid, oid, req = str(payload.session_id), str(payload.operation_id), RegenerateRequest(target_entry_id=str(payload.target_entry_id))
@@ -108,7 +120,7 @@ async def regenerate(payload: RegeneratePayload, request: Request):
         async with request.app.state.replacements.register(sid):
             return await svc.accept_regenerate(RegenerateCommand(operation_id=oid, session_id=sid, request=req), credentials=secrets)
     return await launch_run(request, session_id=sid, operation_id=oid, origin="regenerate", accept=accept, operation_request=req)
-@router.post("/api/agent/runs/{run_id}/steering")
+@router.post("/api/agent/runs/{run_id}/steering", response_model=SteeringReceiveResponse)
 async def steering(run_id: PathUUID, payload: SteeringRequest, request: Request):
     check_workout_query(request, set())
     st, req = request.app.state, SteeringParams(target_run_id=run_id, text=payload.message, attachments=payload.attachments)
@@ -122,7 +134,7 @@ async def steering(run_id: PathUUID, payload: SteeringRequest, request: Request)
     if CredentialFilter(creds).contains(item.model_dump()):
         reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
     return {"operation_id": str(payload.operation_id), "session_id": str(payload.session_id), "run_id": str(run_id), "steering_id": item.id, "created": created, "status": "accepted" if created else item.status, "entry_id": item.entry_id, "reason": item.reason}
-@router.post("/api/agent/runs/{run_id}/steering/{steering_id}/withdraw")
+@router.post("/api/agent/runs/{run_id}/steering/{steering_id}/withdraw", response_model=SteeringWithdrawResponse)
 async def withdraw(run_id: PathUUID, steering_id: PathUUID, payload: WithdrawRequest, request: Request):
     check_workout_query(request, set())
     st = request.app.state

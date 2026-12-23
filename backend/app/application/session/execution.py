@@ -94,6 +94,10 @@ def execute(
         )
     business_day["value"] = read_business_date(request_entry["id"])
     spec, settings, budget = resolve_model_spec(model), compaction_settings(), RequestBudget()
+    root.set_attributes({
+        "context_window": spec.context_window,
+        **({"origin": state.origin} if isinstance(state.origin, str) and state.origin else {}),
+    })
     def execution_registry(source_entry_id: str) -> dict:
         ctx = BusinessContext(timezone=BUSINESS_TIMEZONE, business_date=business_day["value"], session_id=session_id, run_id=run.id, request_entry_id=request_entry["id"], source_entry_id=source_entry_id)
         return {**tools, **bind_business_tools(business, ctx, call, prepared, workout_prepared, plan_prepared)}
@@ -141,7 +145,7 @@ def execute(
         check_cancelled(signal)
         proj = call(queries.get_projection(session_id, position["id"]))
         prep = prepare_compaction(proj.path, spec.context_window, spec.max_tokens, settings)
-        tokens_before = estimate_context_tokens(request_messages()).tokens
+        tokens_before = estimate_context_tokens(request_messages(), model=spec.id).tokens
         res = await generate_compaction_summary(prep, spec, api_key=secrets[0], settings=settings, signal=signal, deadline=state.control.deadline, run_control=state.control, budget=budget, observation=observer, compaction_id=compaction_id, parent=span)
         check_cancelled(signal)
         if (system_state := get_current_system_message(proj.context.messages)) is None:
@@ -154,13 +158,27 @@ def execute(
         parents[outcome.entry.id], parents[outcome.baseline.id] = outcome.entry.parent_id, outcome.entry.id
         observer.note_event("compaction")
         position["id"] = outcome.baseline.id
-        return LoopCompactionResult(entry_id=outcome.entry.id, parent_id=outcome.entry.parent_id, messages=call(queries.get_projection(session_id, outcome.baseline.id)).context.messages, baseline=outcome.baseline)
+        post_messages = call(queries.get_projection(session_id, outcome.baseline.id)).context.messages
+        tokens_after = estimate_context_tokens(post_messages, model=spec.id).tokens
+        span.set_attributes({
+            "compaction_id": compaction_id,
+            "tokens_before": tokens_before,
+            "tokens_after": tokens_after,
+            "context_window": spec.context_window,
+            "reserve_tokens": settings.reserve_tokens,
+            "keep_recent_tokens": settings.keep_recent_tokens,
+            "is_split_turn": prep.is_split_turn,
+            "first_kept_entry_id": prep.first_kept_entry_id,
+            "summarized_entry_count": prep.summarized_entry_count,
+            **({"previous_compaction_id": prep.previous_compaction_id} if prep.previous_compaction_id is not None else {}),
+        })
+        return LoopCompactionResult(entry_id=outcome.entry.id, parent_id=outcome.entry.parent_id, messages=post_messages, baseline=outcome.baseline)
     async def get_steering() -> list[Message]:
         return call(state.coordinator.take(run.id))
     async def get_steering_or_close() -> list[Message]:
         return call(state.coordinator.take_or_close(run.id))
     async def estimate_request() -> int:
-        return estimate_context_tokens(request_messages()).tokens
+        return estimate_context_tokens(request_messages(), model=spec.id).tokens
     def project_steering(messages: list[Message]) -> list[Message]:
         return [project_user_message(m, g) for m, g in zip(messages, call(state.coordinator.attachments_for(run.id, messages)))]
     async def on_steering_consumed(messages: list[Message]) -> None:

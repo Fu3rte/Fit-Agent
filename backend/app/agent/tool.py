@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import json
+import re
 import traceback
 from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import CancelledError as FuturesCancelled
@@ -47,13 +48,24 @@ class _CancelledExecution(asyncio.CancelledError):
     def __init__(self, result):
         self.result = result
 
+PermissionDecision = Literal["allow", "block", "check_failed", "not_required"]
+_CONTROLLED_ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+def _controlled_error_code(code: str | None) -> str | None:
+    if code is None:
+        return None
+    if _CONTROLLED_ERROR_CODE.fullmatch(code):
+        return code
+    prefix = code.split(".", 1)[0]
+    return prefix if _CONTROLLED_ERROR_CODE.fullmatch(prefix) else "tool_failed"
+
 AgentToolResult = make_dataclass("AgentToolResult", [("content", list[TextContent]), ("is_error", bool, False)], frozen=True)
 BeforeToolCallContext = make_dataclass("BeforeToolCallContext", [("tool_call", ToolCall), ("arguments", BaseModel), ("trusted_context", BaseModel | None, None)], frozen=True)
 BeforeToolCallResult = make_dataclass("BeforeToolCallResult", [("block", bool, False), ("reason", str | None, None)], frozen=True)
 AfterToolCallContext = make_dataclass("AfterToolCallContext", [("tool_call", ToolCall), ("arguments", BaseModel), ("result", AgentToolResult), ("is_error", bool), ("duration_ms", float)], frozen=True)
 AfterToolCallResult = make_dataclass("AfterToolCallResult", [("content", list[TextContent] | None, None), ("is_error", bool | None, None)], frozen=True)
-PreparedToolCall = make_dataclass("PreparedToolCall", [("index", int), ("tool_call", ToolCall), ("tool", "AgentTool"), ("arguments", BaseModel), ("timestamp", int)], frozen=True)
-FinalizedToolCall = make_dataclass("FinalizedToolCall", [("index", int), ("message", ToolResultMessage), ("duration_ms", float | None, None), ("postprocess_ms", float | None, None), ("cancelled", bool, False)], frozen=True)
+PreparedToolCall = make_dataclass("PreparedToolCall", [("index", int), ("tool_call", ToolCall), ("tool", "AgentTool"), ("arguments", BaseModel), ("timestamp", int), ("permission_decision", PermissionDecision | None, None)], frozen=True)
+FinalizedToolCall = make_dataclass("FinalizedToolCall", [("index", int), ("message", ToolResultMessage), ("duration_ms", float | None, None), ("postprocess_ms", float | None, None), ("cancelled", bool, False), ("error_code", str | None, None), ("truncated", bool, False), ("output_chars", int, 0), ("permission_decision", PermissionDecision | None, None), ("block_reason", str | None, None)], frozen=True)
 ToolBatchResult = make_dataclass("ToolBatchResult", [("messages", list[ToolResultMessage]), ("prepare_started_at", float), ("first_result_at", float | None), ("finalized_at", float), ("failure", BaseException | None, None), ("inflight", tuple["ToolExecutionHandle", ...], ()), ("tracker", "ToolExecutionTracker | None", None)], frozen=True)
 
 def _inline_refs(schema: JsonObject) -> JsonObject:
@@ -156,13 +168,13 @@ def _truncate(tool: AgentTool, result: AgentToolResult) -> AgentToolResult:
     text = "".join(b.text for b in result.content)
     return result if len(text) <= tool.max_output_chars else AgentToolResult([TextContent(type="text", text=text[: tool.max_output_chars] + f"\n[输出截断：超过 {tool.max_output_chars} 字符]")], result.is_error)
 
-def _finalized(index: int, tool_call: ToolCall, text: str, timestamp: int, *, cancelled: bool = False, tool: AgentTool | None = None, error_code: str = "tool_failed", contains_credentials: CredentialCheck | None = None) -> FinalizedToolCall:
+def _finalized(index: int, tool_call: ToolCall, text: str, timestamp: int, *, cancelled: bool = False, tool: AgentTool | None = None, error_code: str = "tool_failed", contains_credentials: CredentialCheck | None = None, permission_decision: PermissionDecision | None = None, block_reason: str | None = None) -> FinalizedToolCall:
     result = _formatted_error(tool, error_code) if tool is not None and tool.format_error is not None and not cancelled else AgentToolResult([TextContent(type="text", text=text)], is_error=True)
     if tool is not None and tool.validate_output is not None and not cancelled:
         _validate_result(result)
         _reject_credentials(contains_credentials, result)
         tool.validate_output(result)
-    return FinalizedToolCall(index, ToolResultMessage(role="toolResult", tool_call_id=tool_call.id, tool_name=tool_call.name, content=result.content, is_error=True, timestamp=timestamp), cancelled=cancelled)
+    return FinalizedToolCall(index, ToolResultMessage(role="toolResult", tool_call_id=tool_call.id, tool_name=tool_call.name, content=result.content, is_error=True, timestamp=timestamp), cancelled=cancelled, error_code=None if cancelled else error_code, output_chars=sum(len(b.text) for b in result.content), permission_decision=permission_decision, block_reason=block_reason)
 
 def _coop_deadline(deadline: G.RunDeadline | None, run_control: G.RunControl | None) -> float:
     end = monotonic() + min(G.CANCEL_COOPERATIVE_WAIT_SECONDS, deadline.remaining() if deadline is not None else G.CANCEL_COOPERATIVE_WAIT_SECONDS)
@@ -200,6 +212,7 @@ async def prepare_tool_call(index: int, tool_call: ToolCall, *, tools: Mapping[s
         if tool.format_error is not None:
             _reject_error_credentials(contains_credentials, json.dumps(tool_call.arguments, ensure_ascii=False))
         return _finalized(index, tool_call, "参数校验失败" if tool.format_error is not None else _validation_message(name, tool_call.arguments, error, declaration.parameters), ts, tool=tool, error_code=_validation_error_code(tool, error) if tool.format_error is not None else "invalid_arguments", contains_credentials=contains_credentials)
+    permission_decision: PermissionDecision = "not_required"
     if before_tool_call is not None:
         try:
             decision = await before_tool_call(BeforeToolCallContext(tool_call.model_copy(deep=True), arguments.model_copy(deep=True), deepcopy(tool.trusted_context)), signal)
@@ -208,15 +221,16 @@ async def prepare_tool_call(index: int, tool_call: ToolCall, *, tools: Mapping[s
         except Exception as error:
             if tool.format_error is not None:
                 _reject_error_credentials(contains_credentials, str(error))
-            return _finalized(index, tool_call, f"权限检查失败：{error}", ts, tool=None if isinstance(error, FuturesCancelled) else tool, error_code="permission_check_failed", contains_credentials=contains_credentials)
+            return _finalized(index, tool_call, f"权限检查失败：{error}", ts, tool=None if isinstance(error, FuturesCancelled) else tool, error_code="permission_check_failed", contains_credentials=contains_credentials, permission_decision="check_failed")
         if _cancelled(signal):
             return _finalized(index, tool_call, "Operation aborted", ts, cancelled=True)
         if decision is not None and decision.block:
             reason = decision.reason or "工具执行被拒绝"
             if tool.format_error is not None:
                 _reject_error_credentials(contains_credentials, reason)
-            return _finalized(index, tool_call, reason, ts, tool=tool, error_code="tool_blocked", contains_credentials=contains_credentials)
-    return _finalized(index, tool_call, "Operation aborted", ts, cancelled=True) if _cancelled(signal) else PreparedToolCall(index, tool_call, tool, arguments, ts)
+            return _finalized(index, tool_call, reason, ts, tool=tool, error_code="tool_blocked", contains_credentials=contains_credentials, permission_decision="block", block_reason=reason)
+        permission_decision = "allow"
+    return _finalized(index, tool_call, "Operation aborted", ts, cancelled=True) if _cancelled(signal) else PreparedToolCall(index, tool_call, tool, arguments, ts, permission_decision=permission_decision)
 
 async def _execute_with_cancel(tool_call_id: str, tool: AgentTool, arguments: BaseModel, signal: Event | None, on_update: UpdateCallback | None, *, timeout: float = G.TOOL_EXECUTION_SECONDS, deadline: G.RunDeadline | None = None, run_control: G.RunControl | None = None, tracker: ToolExecutionTracker | None = None) -> AgentToolResult:
     budget = timeout if deadline is None else deadline.effective(timeout)
@@ -327,7 +341,10 @@ async def execute_prepared_tool_call(prepared: PreparedToolCall, *, after_tool_c
     if framework_error_code is not None and tool.format_error is not None:
         result = _formatted_error(tool, framework_error_code)
         _reject_credentials(contains_credentials, result)
+    raw_output_chars = sum(len(b.text) for b in result.content)
+    truncated = tool.max_output_chars is not None and raw_output_chars > tool.max_output_chars
     result = _truncate(tool, result)
+    error_code = framework_error_code
     if after_tool_call is not None:
         try:
             override = await after_tool_call(AfterToolCallContext(tool_call.model_copy(deep=True), arguments.model_copy(deep=True), deepcopy(result), result.is_error, (executed_at - started_at) * 1000), signal)
@@ -335,6 +352,7 @@ async def execute_prepared_tool_call(prepared: PreparedToolCall, *, after_tool_c
             raise
         except Exception as error:
             output_cancelled = output_cancelled or isinstance(error, FuturesCancelled)
+            error_code = "tool_postprocess_failed"
             result = AgentToolResult([*result.content, TextContent(type="text", text=f"\n\n工具后处理失败：{error}。工具可能已产生副作用，请勿重复执行。")], is_error=True)
             if tool.format_error is not None and cancellation is None and not isinstance(error, FuturesCancelled):
                 _reject_credentials(contains_credentials, result)
@@ -349,7 +367,9 @@ async def execute_prepared_tool_call(prepared: PreparedToolCall, *, after_tool_c
     if tool.validate_output is not None and not output_cancelled:
         tool.validate_output(result)
     finalized_at = perf_counter()
-    return FinalizedToolCall(prepared.index, ToolResultMessage(role="toolResult", tool_call_id=tool_call.id, tool_name=tool_call.name, content=result.content, is_error=result.is_error, timestamp=prepared.timestamp), duration_ms=(executed_at - started_at) * 1000, postprocess_ms=(finalized_at - executed_at) * 1000 if after_tool_call is not None else None)
+    if result.is_error and error_code is None and not output_cancelled:
+        error_code = "tool_failed"
+    return FinalizedToolCall(prepared.index, ToolResultMessage(role="toolResult", tool_call_id=tool_call.id, tool_name=tool_call.name, content=result.content, is_error=result.is_error, timestamp=prepared.timestamp), duration_ms=(executed_at - started_at) * 1000, postprocess_ms=(finalized_at - executed_at) * 1000 if after_tool_call is not None else None, error_code=error_code, truncated=truncated, output_chars=sum(len(b.text) for b in result.content), permission_decision=prepared.permission_decision)
 
 async def run_tool_call(tool_call: ToolCall, *, tools: Mapping[str, AgentTool], declared: Mapping[str, ToolDeclaration], before_tool_call: BeforeToolCall | None = None, after_tool_call: AfterToolCall | None = None, signal: Event | None = None, on_update: UpdateCallback | None = None, contains_credentials: CredentialCheck | None = None, deadline: G.RunDeadline | None = None, run_control: G.RunControl | None = None, tracker: ToolExecutionTracker | None = None, timeout: float = G.TOOL_EXECUTION_SECONDS) -> ToolResultMessage:
     outcome = await prepare_tool_call(0, tool_call, tools=tools, declared=declared, before_tool_call=before_tool_call, signal=signal, contains_credentials=contains_credentials)
@@ -378,7 +398,21 @@ async def run_tool_batch(tool_calls: list[ToolCall], *, tools: Mapping[str, Agen
         if (handle := tool_spans[finalized.index]) is None:
             return
         tool_spans[finalized.index] = None
-        attrs = {k: v for k, v in (("execution_ms", finalized.duration_ms), ("postprocess_ms", finalized.postprocess_ms)) if v is not None}
+        attrs: dict[str, object] = {
+            "is_error": finalized.message.is_error,
+            "truncated": finalized.truncated,
+            "output_chars": finalized.output_chars,
+        }
+        if finalized.duration_ms is not None:
+            attrs["execution_ms"] = finalized.duration_ms
+        if finalized.postprocess_ms is not None:
+            attrs["postprocess_ms"] = finalized.postprocess_ms
+        if (code := _controlled_error_code(finalized.error_code)) is not None:
+            attrs["error_code"] = code
+        if finalized.permission_decision is not None:
+            attrs["permission_decision"] = finalized.permission_decision
+        if finalized.block_reason is not None:
+            attrs["block_reason"] = finalized.block_reason
         handle.set_attributes(attrs)
         handle.set_status("cancelled" if finalized.cancelled else "failed" if finalized.message.is_error else "completed")
         handle.settle()
@@ -423,7 +457,7 @@ async def run_tool_batch(tool_calls: list[ToolCall], *, tools: Mapping[str, Agen
                 break
             if telemetry_span is not None:
                 t = tools.get(call.name)
-                tool_spans[index] = telemetry_span.open("tool", {"tool_call_id": call.id, "tool_name": t.name if t is not None else None})
+                tool_spans[index] = telemetry_span.open("tool", {"tool_call_id": call.id, "tool_name": t.name if t is not None else None, "execution_mode": "sequential" if sequential else "parallel"})
             outcome = await prepare_tool_call(index, call, tools=tools, declared=declared, before_tool_call=before_tool_call, signal=signal, contains_credentials=contains_credentials)
             if sequential:
                 if isinstance(outcome, FinalizedToolCall):

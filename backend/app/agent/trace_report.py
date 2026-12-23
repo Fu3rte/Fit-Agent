@@ -16,7 +16,7 @@ from app.agent.telemetry import SpanName, SpanRecord, SpanStatus
 _RETENTION_MS = telemetry.RETENTION_DAYS * 86_400_000
 _GROUP_ORDER = {name: i for i, name in enumerate(("agent_run", "model", "tool", "compaction", "confirmation"))}
 _FIRST_TEXT_NAMES = (SpanName.agent_run, SpanName.model)
-_USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+_USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "cache_write_1h_tokens", "total_tokens")
 _CACHE_FIELDS = ("input_tokens", "cache_read_tokens", "cache_write_tokens")
 _SELECT = "SELECT trace_id, span_id, parent_span_id, session_id, run_id, operation_id, name, started_at, finished_at, duration_ms, status, error_code, attributes FROM spans"
 

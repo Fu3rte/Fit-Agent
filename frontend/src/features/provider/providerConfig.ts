@@ -10,7 +10,7 @@ export const providerQueryOptions = () => ({
   staleTime: 0,
 });
 
-export interface ProviderFormState {
+interface ProviderFormState {
   api: ModelApi | null; base_url: string; model: string; api_key: string; provider: string;
 }
 

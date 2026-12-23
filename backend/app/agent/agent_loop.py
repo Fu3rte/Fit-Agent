@@ -4,11 +4,17 @@ from concurrent.futures import CancelledError
 from contextlib import aclosing
 from sys import exception
 from threading import Event
+from time import perf_counter
 from typing import Literal, NotRequired, TypedDict
 from uuid import uuid4
 
 from app.agent.cache_observation import NORMAL_CALL
-from app.agent.compaction import ContextBudgetExceeded, compaction_scope, should_compact
+from app.agent.compaction import (
+    ContextBudgetExceeded,
+    compaction_scope,
+    estimate_context_breakdown,
+    should_compact,
+)
 from app.agent.config import AgentLoopConfig, CompactionHooks
 from app.agent.message_context import prepare_message_context
 from app.agent.telemetry import TraceSpan
@@ -70,8 +76,25 @@ async def stream_assistant_response(context: AgentContext, config: AgentLoopConf
     if config.request_budget is None:
         raise RuntimeError("正式运行必须装配共享模型请求预算")
     config.request_budget.ensure_available(recovery=recovery)
+    max_tokens = min(DEFAULT_MAX_OUTPUT_TOKENS, spec.max_tokens)
+    reserve_tokens = config.compaction.reserve_tokens if config.compaction is not None else 0
+    breakdown = estimate_context_breakdown(messages, context_window=spec.context_window, reserve_tokens=reserve_tokens, keep_recent_tokens=0, model=spec.id)
+    start_attrs: dict[str, object] = {
+        "provider": spec.provider,
+        "model": spec.id,
+        "call_kind": NORMAL_CALL,
+        "message_id": node_id,
+        "max_tokens": max_tokens,
+        "context_window": spec.context_window,
+        "context_tokens_estimated": breakdown.used_tokens,
+        "instructions_and_tools_tokens": breakdown.instructions_and_tools_tokens,
+        "conversation_tokens": breakdown.conversation_tokens,
+        **({"reserve_tokens": config.compaction.reserve_tokens} if config.compaction is not None else {}),
+    }
     async def model_op(model_span: TraceSpan) -> M.AssistantMessage:
-        options: T.StreamOptions = {"api_key": config.model.api_key, "signal": signal, "deadline": config.deadline, "budget": config.request_budget, "recovery": recovery, "run_control": config.run_control, "max_tokens": min(DEFAULT_MAX_OUTPUT_TOKENS, spec.max_tokens)}
+        options: T.StreamOptions = {"api_key": config.model.api_key, "signal": signal, "deadline": config.deadline, "budget": config.request_budget, "recovery": recovery, "run_control": config.run_control, "max_tokens": max_tokens}
+        if (temp := options.get("temperature")) is not None:
+            model_span.set_attributes({"temperature": temp})
         if config.observation is not None:
             options["observation_factory"] = lambda: config.observation.start_call(NORMAL_CALL, message_id=node_id, span=model_span)
         response, index = stream_fn(spec, {"messages": messages}, options), None
@@ -98,8 +121,30 @@ async def stream_assistant_response(context: AgentContext, config: AgentLoopConf
         final = await response.result()
         if final.stop_reason == "pending" or (final.usage is None and final.stop_reason != "aborted"):
             raise ValueError("模型流缺少完整的最终消息")
+        finish_attrs: dict[str, object] = {}
+        if final.stop_reason != "pending":
+            finish_attrs["stop_reason"] = final.stop_reason
+        if final.raw_stop_reason is not None:
+            finish_attrs["raw_stop_reason"] = final.raw_stop_reason
+        if final.response_model is not None:
+            finish_attrs["response_model"] = final.response_model
+        if final.response_id is not None:
+            finish_attrs["response_id"] = final.response_id
+        if final.usage is not None:
+            finish_attrs.update(
+                input_tokens=int(final.usage.input),
+                output_tokens=int(final.usage.output),
+                cache_read_tokens=int(final.usage.cache_read),
+                cache_write_tokens=int(final.usage.cache_write),
+                total_tokens=int(final.usage.total_tokens),
+            )
+            if "reasoning" in final.usage.model_fields_set and final.usage.reasoning is not None:
+                finish_attrs["reasoning_tokens"] = int(final.usage.reasoning)
+            if "cache_write_1h" in final.usage.model_fields_set and final.usage.cache_write_1h is not None:
+                finish_attrs["cache_write_1h_tokens"] = int(final.usage.cache_write_1h)
+        model_span.set_attributes(finish_attrs)
         return final
-    final_message = await parent.start_span("model", {"provider": spec.provider, "model": spec.id, "call_kind": NORMAL_CALL}, model_op)
+    final_message = await parent.start_span("model", start_attrs, model_op)
     if config.save_message is not None:
         await config.save_message(node_id, final_message)
     await emit({"type": "message_end", "message_id": node_id, "message": final_message.model_copy(deep=True)})
@@ -132,7 +177,7 @@ async def run_compaction(context: AgentContext, hooks: CompactionHooks, signal: 
         await emit({"type": "compaction_end", "compaction_id": compaction_id, "entry_id": result.entry_id, "parent_id": result.parent_id})
         if (b := result.baseline) is not None:
             await emit({"type": "custom_message", "entry_id": b.id, "parent_id": b.parent_id, "run_id": b.run_id, "created_at": b.created_at})
-    await (parent if parent is not None else TraceSpan()).start_span("compaction", {"reason": reason}, op)
+    await (parent if parent is not None else TraceSpan()).start_span("compaction", {"reason": reason, "compaction_id": compaction_id, "context_window": hooks.context_window, "reserve_tokens": hooks.reserve_tokens}, op)
 
 async def recover_context_overflow(context: AgentContext, hooks: CompactionHooks | None, signal: Event | None, emit: AgentEventSink, parent: TraceSpan | None = None) -> None:
     if hooks is None:
@@ -159,18 +204,20 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
     async def emit_tool_finalized(finalized: FinalizedToolCall) -> None:
         m = finalized.message
         await emit({"type": "tool_execution_end", "tool_call_id": m.tool_call_id, "name": m.tool_name, "content": M.text_projection(m.content), "is_error": m.is_error, "duration_ms": finalized.duration_ms, "postprocess_ms": finalized.postprocess_ms})
-    trace_completed = False
+    trace_completed, model_calls, turn_index = False, 0, 0
     try:
         T.check_cancelled(signal)
         pending = await config.get_steering_messages() if config.get_steering_messages is not None else []
-        model_calls, has_more, recovery_used, skip_threshold, recovery_resend = 0, True, False, False, False
+        has_more, recovery_used, skip_threshold, recovery_resend = True, False, False, False
         while has_more or pending:
             T.check_cancelled(signal)
             if model_calls >= config.max_turns:
                 raise RuntimeError(f"Agent 达到 {config.max_turns} 次模型调用上限")
             turn_id, message_id = uuid4().hex, str(uuid4())
+            current_turn_index, turn_index = turn_index, turn_index + 1
             await emit({"type": "turn_start", "trace_id": trace_id, "turn_id": turn_id})
-            turn_span, turn_completed, tool_timing = parent.open("turn", {}), False, None
+            turn_started_perf = perf_counter()
+            turn_span, turn_completed, tool_timing = parent.open("turn", {"turn_id": turn_id, "turn_index": current_turn_index}), False, None
             try:
                 projected = config.project_steering(pending) if pending and config.project_steering is not None else pending
                 context["messages"].extend(projected)
@@ -237,6 +284,15 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
                 turn_completed = True
             finally:
                 turn_status = _status(turn_completed)
+                if tool_timing is not None:
+                    turn_attrs: dict[str, object] = {
+                        "tool_batch_wait_ms": max(0.0, (tool_timing.finalized_at - tool_timing.prepare_started_at) * 1000),
+                        "tool_prepare_started_at_ms": max(0.0, (tool_timing.prepare_started_at - turn_started_perf) * 1000),
+                        "tool_finalized_ms": max(0.0, (tool_timing.finalized_at - turn_started_perf) * 1000),
+                    }
+                    if tool_timing.first_result_at is not None:
+                        turn_attrs["tool_first_result_ms"] = max(0.0, (tool_timing.first_result_at - turn_started_perf) * 1000)
+                    turn_span.set_attributes(turn_attrs)
                 turn_span.set_status(turn_status)
                 try:
                     await emit({"type": "turn_end", "trace_id": trace_id, "turn_id": turn_id, "status": turn_status, "tool_prepare_started_at": tool_timing.prepare_started_at if tool_timing is not None else None, "tool_first_result_at": tool_timing.first_result_at if tool_timing is not None else None, "tool_finalized_at": tool_timing.finalized_at if tool_timing is not None else None})
@@ -248,4 +304,11 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
             T.check_cancelled(signal)
         trace_completed = True
     finally:
+        run_attrs: dict[str, object] = {"model_calls": model_calls, "turn_count": turn_index}
+        if config.request_budget is not None:
+            run_attrs["request_budget_used"] = config.request_budget.used
+            run_attrs["recovery_budget_used"] = config.request_budget.recovery_used
+        if config.model_spec is not None:
+            run_attrs["context_window"] = config.model_spec.context_window
+        parent.set_attributes(run_attrs)
         await emit({"type": "trace_end", "trace_id": trace_id, "status": _status(trace_completed)})

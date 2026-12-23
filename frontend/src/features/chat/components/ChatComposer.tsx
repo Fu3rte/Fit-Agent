@@ -1,17 +1,31 @@
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, Maximize2, Minimize2, Square } from "lucide-react";
 import { canSubmitChatInput } from "../utils/reactAgent";
+import { getSessionContext } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { ContextWindowBadge } from "../ContextWindowBadge";
+import { observabilityContextKey } from "../overview/format";
 import { AttachmentChips, AttachmentPicker, useAttachmentDrafts } from "./Attachments";
 import type { AttachmentDraft } from "../utils/attachments";
 
-export default function ChatComposer({ busy, ready, error, unknownKeys, onSend, onStop, centered }: {
+export default function ChatComposer({ busy, ready, error, unknownKeys, onSend, onStop, centered, sessionId, contextActive, overviewOpen = false }: {
   busy: boolean; ready: boolean; error?: string; unknownKeys: string[];
   onSend: (text: string, attachments: AttachmentDraft[]) => Promise<boolean>;
   onStop: () => void; centered: boolean;
+  sessionId?: string; contextActive?: boolean;
+  overviewOpen?: boolean;
 }) {
+  const contextQuery = useQuery({
+    queryKey: observabilityContextKey(sessionId ?? ""),
+    queryFn: ({ signal }) => getSessionContext(sessionId!, signal),
+    enabled: Boolean(sessionId) && Boolean(contextActive),
+    staleTime: 10_000,
+  });
+  const breakdown = contextQuery.data?.breakdown;
+  const usage = contextQuery.data?.usage;
   const [request, setRequest] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const files = useAttachmentDrafts();
@@ -48,6 +62,14 @@ export default function ChatComposer({ busy, ready, error, unknownKeys, onSend, 
 
   return (
     <div className="shrink-0 bg-background">
+      <div
+        className={cn(
+          "w-full transition-[padding-right]",
+          overviewOpen
+            ? "pr-[288px] duration-[240ms] ease-out xl:pr-[316px]"
+            : "pr-0 duration-[460ms] ease-in-out",
+        )}
+      >
       <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-8">
         {error && <p role="alert" className="mb-2 text-sm text-destructive">{error}</p>}
         <form
@@ -82,6 +104,12 @@ export default function ChatComposer({ busy, ready, error, unknownKeys, onSend, 
           <div className="flex items-center justify-between px-1 pt-1">
             <AttachmentPicker onPick={files.pick} />
             <div className="flex items-center gap-1">
+              <ContextWindowBadge
+                instructionsAndToolsTokens={breakdown?.instructions_and_tools_tokens ?? 0}
+                conversationTokens={breakdown?.conversation_tokens ?? 0}
+                contextWindow={breakdown?.context_window ?? 0}
+                usage={usage}
+              />
               {busy && (
                 <Button type="button" size="icon" variant="secondary" aria-label="停止" onClick={onStop} className="h-8 w-8 rounded-full">
                   <Square aria-hidden className="h-4 w-4" />
@@ -95,6 +123,7 @@ export default function ChatComposer({ busy, ready, error, unknownKeys, onSend, 
             </div>
           </div>
         </form>
+      </div>
       </div>
     </div>
   );

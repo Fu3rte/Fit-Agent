@@ -1,10 +1,5 @@
 export type SleepStageName = "deep" | "light" | "rem" | "awake";
 
-export interface SleepStage {
-  stage: SleepStageName;
-  minutes: number;
-}
-
 export interface SleepDailySummary {
   date: string;
   total_asleep_minutes: number;
@@ -20,7 +15,7 @@ export interface SleepDailySummary {
   sessions_count: number;
 }
 
-export interface SleepPeriodStats {
+interface SleepPeriodStats {
   days_requested: number;
   nights_with_data: number;
   avg_asleep_minutes: number | null;
@@ -31,14 +26,14 @@ export interface SleepPeriodStats {
   latest_night: SleepDailySummary | null;
 }
 
-export interface SleepMeta {
+interface SleepMeta {
   data_as_of: string | null;
   last_synced_at: string | null;
   stale: boolean;
   source: string;
 }
 
-export type SleepStatus = "ok" | "disabled" | "unpaired" | "auth_expired" | "unavailable";
+type SleepStatus = "ok" | "disabled" | "unpaired" | "auth_expired" | "unavailable";
 
 export interface SleepSummaryResponse {
   status: SleepStatus;
@@ -69,7 +64,7 @@ export interface QrStartResult {
   expires_in: number;
 }
 
-export type QrPollStatus = "waiting" | "confirmed" | "expired" | "error";
+type QrPollStatus = "waiting" | "confirmed" | "expired" | "error";
 
 export interface QrPollResult {
   status: QrPollStatus;
@@ -90,10 +85,4 @@ export function formatSleepMinutes(minutes: number | null): string {
 export function formatSleepScore(score: number | null): string {
   if (score === null || !Number.isFinite(score)) return "--";
   return String(Math.round(score));
-}
-
-export function formatShortClock(value: string | null): string {
-  if (!value) return "--";
-  const hhmm = value.match(/(\d{2}:\d{2})/);
-  return hhmm ? hhmm[1] : value;
 }

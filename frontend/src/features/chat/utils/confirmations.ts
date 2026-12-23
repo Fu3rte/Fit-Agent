@@ -3,7 +3,7 @@ import { exactKeys, isObject, parseSaveConfirmationRequest } from "@/lib/busines
 import { SESSION_DELETED_EVENT, type ConfirmationDisplay } from "./reactAgent";
 
 const CONFIRMATION_LEDGER_KEY = "fit-agent:save-confirmations";
-export interface ConfirmationLedger { session_id: string; request: SaveConfirmationRequestWire; }
+interface ConfirmationLedger { session_id: string; request: SaveConfirmationRequestWire; }
 type ConfirmationPhase = "pending" | "processing" | "saved" | "failed";
 export interface ConfirmationAttempt extends ConfirmationLedger { phase: ConfirmationPhase; operation: SaveConfirmationOperationWire | null; notice?: string; }
 type ConfirmationButtonState = "available" | "busy" | "unavailable";

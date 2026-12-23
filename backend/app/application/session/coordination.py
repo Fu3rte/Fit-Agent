@@ -218,7 +218,8 @@ async def coordinate(
             with suppress(asyncio.CancelledError):
                 await watcher
     try:
-        outcome = await trace.start_span("agent_run", {}, settle)
+        root_attrs = {"origin": state.origin} if isinstance(state.origin, str) and state.origin else {}
+        outcome = await trace.start_span("agent_run", root_attrs, settle)
     except BaseException:
         state.mark_fault("terminal_persist_failed", None, state.tool_tracker.pending())
         _schedule_diagnostic(state, runs_svc, session_id, run.id, "terminal_persist_failed")

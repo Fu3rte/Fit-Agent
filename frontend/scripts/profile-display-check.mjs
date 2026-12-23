@@ -32,7 +32,7 @@ const badgeItems = (content, label) => {
   });
 };
 
-const LABELS = ["训练目标", "训练经验", "训练环境", "可用时间与频率", "伤病与不适", "动作限制", "身高", "体重", "体重测量日期", "不可用器械", "禁用动作"];
+const LABELS = ["训练目标", "训练经验", "训练环境", "可用时间与频率", "伤病与不适", "动作限制", "身高", "体重", "体重测量日期", "性别", "不可用器械", "禁用动作"];
 const content = makeProfile({
   experience: "力量训练新手", environment: "户外", availability: "每周三次",
   health_notes: "右肩旧伤", movement_restrictions: "避免过顶推举",
@@ -40,15 +40,18 @@ const content = makeProfile({
   height_cm: 175.5, body_weight_kg: 70.25, body_weight_measured_on: "2024-02-29",
 });
 
-assert.deepEqual(fieldsOf(content).map((item) => textOf(item.title)), LABELS, "画像字段集合与顺序固定为十一");
+assert.deepEqual(fieldsOf(content).map((item) => textOf(item.title)), LABELS, "画像字段集合与顺序固定为十二");
 for (const [label, value] of [
   ["训练目标", "增肌"], ["训练经验", "力量训练新手"], ["训练环境", "户外"], ["可用时间与频率", "每周三次"],
-  ["伤病与不适", "右肩旧伤"], ["动作限制", "避免过顶推举"], ["身高", "175.5 cm"], ["体重", "70.25 kg"], ["体重测量日期", "2024-02-29"],
+  ["伤病与不适", "右肩旧伤"], ["动作限制", "避免过顶推举"], ["身高", "175.5 cm"], ["体重", "70.25 kg"], ["体重测量日期", "2024-02-29"], ["性别", "未知"],
 ])
   assert.equal(fieldValue(content, label), value, `${label} 未展示取值`);
 
 assert.equal(fieldValue({ ...content, movement_restrictions: null }, "动作限制"), "未知");
 assert.equal(fieldValue({ ...content, body_weight_measured_on: null }, "体重测量日期"), "未知");
+assert.equal(fieldValue({ ...content, gender: "male" }, "性别"), "男性");
+assert.equal(fieldValue({ ...content, gender: "female" }, "性别"), "女性");
+assert.equal(fieldValue({ ...content, gender: null }, "性别"), "未知");
 assert.equal(fieldValue({ ...content, unavailable_equipment: null }, "不可用器械"), "未知");
 assert.equal(fieldValue({ ...content, unavailable_equipment: [] }, "不可用器械"), "无");
 assert.deepEqual(badgeItems({ ...content, unavailable_equipment: ["barbell"] }, "不可用器械"), ["barbell"]);

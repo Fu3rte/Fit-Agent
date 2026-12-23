@@ -9,7 +9,6 @@ import {
   UUID_PATTERN, isObject, parsePlanBusinessError, preparedPlanAdjustmentProposal,
   preparedPlanImportProposal, preparedPlanProposal, preparedProfileProposal, preparedWorkoutProposal,
 } from "@/lib/business";
-import type { ToolCallCardProps } from "../components/ToolCallCard";
 import { attachmentInputs, fromAttachmentDraft, type AttachmentDraft } from "./attachments";
 
 interface CommittedNode { entry_id: string; parent_id: string | null; }
@@ -24,30 +23,63 @@ export function registerHiddenNode(hidden: Record<string, HiddenNode> | undefine
   return { ...(hidden ?? {}), [node.entry_id]: { parent_id: node.parent_id, run_id: node.run_id } };
 }
 
-export type SteeringState = { status: "pending"; entry_id: null; reason: null } | SteeringStatus;
+type SteeringState = { status: "pending"; entry_id: null; reason: null } | SteeringStatus;
+export interface LiveTurnMetric {
+  turn_id: string;
+  turn_index?: number | null;
+  started_at?: number | null;
+  duration_ms?: number | null;
+  status: "running" | "completed" | "failed" | "cancelled";
+  stop_reason?: string | null;
+}
+
 export type ReActEntry =
   | { kind: "user"; id: string; request?: string; attachments?: AttachmentDraft[]; steering?: SteeringState; operation_id?: string; steering_id?: string | null; entry_id?: string }
   | ({ kind: "assistant"; id: string; content: ReActContent[]; stop_reason?: ReActStopReason } & Partial<CommittedNode>)
-  | ({ kind: "tool"; id: string; profile?: ProfileProposalWire; workout?: WorkoutProposalWire; plan?: PreparedPlanProposalWire } & ToolCallCardProps & Partial<CommittedNode>);
+  | ({
+    kind: "tool";
+    id: string;
+    name: string;
+    arguments: Record<string, unknown>;
+    status: "running" | "completed" | "failed" | "cancelled";
+    content?: string;
+    error?: string;
+    profile?: ProfileProposalWire;
+    workout?: WorkoutProposalWire;
+    plan?: PreparedPlanProposalWire;
+  } & Partial<CommittedNode>);
 
 export interface PendingOperation {
   operation_id: string; session_id: string; kind: "send" | "edit" | "regenerate" | "steering";
   run_id: string | null; request: string; attachments: AttachmentDraft[]; legacy_edit?: true;
   created_at: number; request_entry_id?: string | null; steering_id?: string | null; target_entry_id?: string | null;
 }
-export interface ChatDraft { session_id: string; pending_title: string | null; }
+interface ChatDraft { session_id: string; pending_title: string | null; }
 export interface ConfirmationDisplay {
   business_kind: ConfirmationBusinessKindWire; proposal_id: string;
   status: ConfirmationStatusWire; text: string; detail?: string;
 }
-export interface ChatStore { selected_session_id: string | null; draft: ChatDraft | null; ledgers: Record<string, PendingOperation[]>; }
+interface ChatStore { selected_session_id: string | null; draft: ChatDraft | null; ledgers: Record<string, PendingOperation[]>; }
 export interface ReActRound {
   id: string; run_id?: string; request_entry_id?: string; started_at?: number; finished_at?: number | null;
   entries: ReActEntry[]; error?: string;
   status: "running" | "completed" | "failed" | "cancelled" | "interrupted" | "unknown";
   compaction_id?: string; pending?: PendingOperation[]; confirmation?: ConfirmationDisplay;
   hidden?: Record<string, HiddenNode>;
+  live_turns?: LiveTurnMetric[];
+  compaction_count?: number;
+  thinking_started_at?: number;
+  thinking_duration_ms?: number;
 }
+
+const hasThinkingContent = (content: ReActContent[]) =>
+  content.some((b) => b.type === "thinking" && b.thinking.length > 0);
+const hasTextContent = (content: ReActContent[]) =>
+  content.some((b) => b.type === "text" && b.text.length > 0);
+const freezeThinkingTiming = (round: Pick<ReActRound, "thinking_started_at" | "thinking_duration_ms">, now = Date.now()) =>
+  round.thinking_started_at !== undefined && round.thinking_duration_ms === undefined
+    ? { thinking_duration_ms: Math.max(0, now - round.thinking_started_at) }
+    : {};
 
 function fail(msg: string): never { throw new Error(msg); }
 const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_PATTERN.test(v);
@@ -58,7 +90,7 @@ const createDraft = (): ChatDraft => ({ session_id: crypto.randomUUID(), pending
 export function finishReActRound(round: ReActRound, status: "failed" | "cancelled" | "interrupted", error?: string, toolId?: string | null): ReActRound {
   if (round.status !== "running") return round;
   return {
-    ...round, status, error, compaction_id: undefined,
+    ...round, status, error, compaction_id: undefined, ...freezeThinkingTiming(round),
     entries: round.entries.map((entry) => {
       if (entry.kind !== "tool" || entry.status !== "running") return entry;
       const failed = status === "failed" && (toolId == null || entry.id === toolId);
@@ -108,7 +140,7 @@ export function failureMessage(failure: unknown, fallback: string): string {
   return failure.message;
 }
 
-export const STOP_REASON_MESSAGES: Record<RunStopReasonWire, string> = {
+const STOP_REASON_MESSAGES: Record<RunStopReasonWire, string> = {
   model_timeout: "模型响应超时，请重新发起请求。",
   tool_timeout: "工具执行超时，已结束本次运行。",
   run_timeout: "本次运行已超时结束。",
@@ -142,7 +174,7 @@ export function concludeReActRound(round: ReActRound, status: RunStatusWire, mes
   );
 }
 
-export function steeringStatus(status: SteeringStatusWire, entryId: string | null, reason: DiscardReasonWire | null): SteeringState {
+function steeringStatus(status: SteeringStatusWire, entryId: string | null, reason: DiscardReasonWire | null): SteeringState {
   if (status === "consumed") return entryId !== null && reason === null ? { status, entry_id: entryId, reason: null } : fail("Steering 消费状态无效。");
   if (status === "discarded") return entryId === null && reason !== null ? { status, entry_id: null, reason } : fail("Steering 丢弃状态无效。");
   if (entryId !== null || reason !== null) fail(status === "pending" ? "Steering 待确认状态无效。" : "Steering 撤回状态无效。");
@@ -223,7 +255,7 @@ export const attachOperationRun = (sid: string, opId: string, runId: string, req
 
 export const validMessageInput = (text: string, attachments: readonly unknown[]): boolean =>
   Array.from(text).length <= 32000 && (!!text.trim() || attachments.length > 0);
-export const messageInputKey = (text: string, attachments: readonly AttachmentInputWire[]): string =>
+const messageInputKey = (text: string, attachments: readonly AttachmentInputWire[]): string =>
   JSON.stringify([text, attachments.map((x) => [x.kind, x.attachment_id])]);
 export const unknownSteeringKeys = (ops: PendingOperation[]): string[] =>
   ops.filter((x) => x.kind === "steering").map((x) => messageInputKey(x.request, attachmentInputs(x.attachments)));
@@ -255,12 +287,47 @@ export const confirmDraftCreated = (sid: string): ChatStore => {
   return mutateStore((cur) => ({ ...cur, draft: null, selected_session_id: cur.selected_session_id ?? sid }));
 };
 
+const isOptNonNegInt = (v: unknown): boolean => v === undefined || v === null || (Number.isSafeInteger(v) && (v as number) >= 0);
+const isOptNonNegNum = (v: unknown): boolean => v === undefined || v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
+const isOptStr = (v: unknown): boolean => v === undefined || v === null || typeof v === "string";
+
 export function applyReActEvent(round: ReActRound, event: ReActEvent): ReActRound {
   if (round.status !== "running") fail("终止后收到事件。");
   if (round.run_id !== event.data.run_id) fail("运行身份不匹配。");
   const entries = [...round.entries];
   const findEntry = (id: string) => { const idx = entries.findIndex((e) => e.id === id); return [idx, entries[idx]] as const; };
   switch (event.event) {
+    case "turn_start": {
+      const turns = [...(round.live_turns ?? [])];
+      const existingIdx = turns.findIndex((t) => t.turn_id === event.data.turn_id);
+      const next: LiveTurnMetric = {
+        turn_id: event.data.turn_id,
+        turn_index: event.data.turn_index ?? (existingIdx >= 0 ? turns[existingIdx].turn_index : turns.length),
+        started_at: event.data.timestamp ?? (existingIdx >= 0 ? turns[existingIdx].started_at : null),
+        duration_ms: null,
+        status: "running",
+        stop_reason: null,
+      };
+      if (existingIdx >= 0) turns[existingIdx] = next;
+      else turns.push(next);
+      return { ...round, live_turns: turns };
+    }
+    case "turn_end": {
+      const turns = [...(round.live_turns ?? [])];
+      const existingIdx = turns.findIndex((t) => t.turn_id === event.data.turn_id);
+      const prev = existingIdx >= 0 ? turns[existingIdx] : undefined;
+      const next: LiveTurnMetric = {
+        turn_id: event.data.turn_id,
+        turn_index: prev?.turn_index ?? turns.length,
+        started_at: prev?.started_at ?? null,
+        duration_ms: event.data.duration_ms ?? prev?.duration_ms ?? null,
+        status: event.data.status,
+        stop_reason: event.data.stop_reason ?? prev?.stop_reason ?? null,
+      };
+      if (existingIdx >= 0) turns[existingIdx] = next;
+      else turns.push(next);
+      return { ...round, live_turns: turns };
+    }
     case "message_start":
       if (entries.some((e) => e.id === event.data.message_id || (e.kind === "assistant" && !e.stop_reason))) fail("重复或重叠的助手消息。");
       entries.push({ kind: "assistant", id: event.data.message_id, content: event.data.content });
@@ -285,7 +352,20 @@ export function applyReActEvent(round: ReActRound, event: ReActEvent): ReActRoun
         ...entry, content: event.data.content,
         ...(event.event === "message_end" ? { stop_reason: event.data.stop_reason, entry_id: event.data.entry_id, parent_id: event.data.parent_id } : {}),
       };
-      break;
+      const now = Date.now();
+      const thinkingStartedAt = round.thinking_started_at ??
+        ((event.event === "message_update" && event.data.update_type === "thinking_start") || hasThinkingContent(event.data.content)
+          ? now
+          : undefined);
+      const thinkingDurationMs = round.thinking_duration_ms ??
+        (thinkingStartedAt !== undefined && hasTextContent(event.data.content)
+          ? Math.max(0, now - thinkingStartedAt)
+          : undefined);
+      return {
+        ...round, entries, run_id: event.data.run_id,
+        ...(thinkingStartedAt !== undefined ? { thinking_started_at: thinkingStartedAt } : {}),
+        ...(thinkingDurationMs !== undefined ? { thinking_duration_ms: thinkingDurationMs } : {}),
+      };
     }
     case "tool_start": {
       const { tool_call_id, name, arguments: args } = event.data;
@@ -327,7 +407,7 @@ export function applyReActEvent(round: ReActRound, event: ReActEvent): ReActRoun
       return { ...round, compaction_id: event.data.compaction_id };
     case "compaction_end":
       if (round.compaction_id !== event.data.compaction_id) fail("压缩完成事件与进行中的阶段不匹配。");
-      return { ...round, compaction_id: undefined };
+      return { ...round, compaction_id: undefined, compaction_count: (round.compaction_count ?? 0) + 1 };
     case "steering_status": {
       const existing = entries.find((e) => e.id === event.data.steering_id);
       if (existing !== undefined && existing.kind !== "user") fail("Steering 标识冲突。");
@@ -341,7 +421,7 @@ export function applyReActEvent(round: ReActRound, event: ReActEvent): ReActRoun
       if (!assistants.length || assistants.some((e) => !e.stop_reason) || assistants.at(-1)?.stop_reason !== event.data.stop_reason ||
         entries.some((e) => e.kind === "tool" && e.entry_id === undefined) ||
         entries.some((e) => e.kind === "user" && e.steering !== undefined && !settledSteering(e.steering))) fail("运行未完成。");
-      return { ...round, status: "completed" };
+      return { ...round, status: "completed", ...freezeThinkingTiming(round) };
     }
     case "error":
       if (event.data.tool_call_id !== null && !entries.some((e) => e.kind === "tool" && e.id === event.data.tool_call_id && e.entry_id === undefined)) fail("错误关联工具无效。");
@@ -352,9 +432,9 @@ export function applyReActEvent(round: ReActRound, event: ReActEvent): ReActRoun
 
 export const PREPARE_PROFILE = "prepare_profile_update";
 export const PREPARE_WORKOUT = "prepare_workout";
-export const PREPARE_PLAN = "prepare_plan";
-export const PREPARE_PLAN_IMPORT = "prepare_plan_import";
-export const PREPARE_PLAN_ADJUSTMENT = "prepare_plan_adjustment";
+const PREPARE_PLAN = "prepare_plan";
+const PREPARE_PLAN_IMPORT = "prepare_plan_import";
+const PREPARE_PLAN_ADJUSTMENT = "prepare_plan_adjustment";
 const PLAN_BUSINESS_TOOLS = ["get_current_plan", "get_plan", "list_plans", PREPARE_PLAN, PREPARE_PLAN_IMPORT, PREPARE_PLAN_ADJUSTMENT, "get_plan_save_status"];
 
 export function preparedPlanDisplay(name: string, content: string): { plan: PreparedPlanProposalWire } | null {
@@ -411,6 +491,14 @@ export function createReActParser(onEvent: (event: ReActEvent) => void, runId: s
       if (!isObject(data) || data.run_id !== runId) fail("事件运行身份无效。");
       const isStr = (k: string) => typeof data[k] === "string";
       switch (message.event) {
+        case "turn_start":
+          if (!isStr("turn_id") || !data.turn_id || !isOptNonNegInt(data.turn_index) || !isOptNonNegInt(data.timestamp))
+            fail("轮次开始事件无效。");
+          break;
+        case "turn_end":
+          if (!isStr("turn_id") || !data.turn_id || !(data.status === "completed" || data.status === "failed" || data.status === "cancelled") || !isOptNonNegNum(data.duration_ms) || !isOptStr(data.stop_reason))
+            fail("轮次结束事件无效。");
+          break;
         case "message_start":
         case "message_update":
         case "message_end":
@@ -425,12 +513,15 @@ export function createReActParser(onEvent: (event: ReActEvent) => void, runId: s
           if (!isStr("tool_call_id") || !data.tool_call_id || !isStr("name") || !data.name || !isObject(data.arguments)) fail("工具调用无效。");
           break;
         case "tool_execution_update":
-        case "tool_execution_end":
           if (!isStr("tool_call_id") || !data.tool_call_id || !isStr("tool_name") || !data.tool_name || typeof data.content !== "string" || typeof data.is_error !== "boolean")
-            fail(message.event === "tool_execution_update" ? "工具进度事件无效。" : "工具执行完成事件无效。");
+            fail("工具进度事件无效。");
+          break;
+        case "tool_execution_end":
+          if (!isStr("tool_call_id") || !data.tool_call_id || !isStr("tool_name") || !data.tool_name || typeof data.content !== "string" || typeof data.is_error !== "boolean" || !isOptNonNegNum(data.duration_ms) || !isOptNonNegNum(data.postprocess_ms))
+            fail("工具执行完成事件无效。");
           break;
         case "tool_result":
-          if (!isStr("tool_call_id") || !isStr("content") || typeof data.is_error !== "boolean" || !isUuid(data.entry_id) || !(data.parent_id === null || isUuid(data.parent_id)))
+          if (!isStr("tool_call_id") || !isStr("content") || typeof data.is_error !== "boolean" || !isUuid(data.entry_id) || !(data.parent_id === null || isUuid(data.parent_id)) || !isOptNonNegNum(data.duration_ms) || !isOptNonNegNum(data.postprocess_ms))
             fail("工具结果无效。");
           break;
         case "compaction_start":

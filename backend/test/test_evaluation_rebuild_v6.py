@@ -180,7 +180,8 @@ async def test_approved_v6_scenario_enters_isolated_execution(dataset, tmp_path,
     scenario_root = run_root / scenario["scenario_id"]
     initial = json.loads((scenario_root / "initial-state.json").read_text(encoding="utf-8"))
     assert initial["verified"]["profile_present"] is True
-    assert initial["projection"]["profile"]["content"] == scenario["initial_state"]["profile"]
+    expected_profile = {"gender": None, **scenario["initial_state"]["profile"]}
+    assert initial["projection"]["profile"]["content"] == expected_profile
     assert load_execution(scenario_root).status == "blocked"
 
 

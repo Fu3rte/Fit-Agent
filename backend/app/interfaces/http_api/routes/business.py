@@ -17,11 +17,17 @@ from app.application.session.runtime import (
 )
 from app.domain.business.errors import ConfirmationNotFound, business_http_status
 from app.domain.business.models import (
+    CurrentPlan,
+    PlanRecord,
+    ProfileResponse,
     SaveConfirmationOperation,
     SaveConfirmationRequest,
     WorkoutListArguments,
+    WorkoutListResult,
+    WorkoutRecord,
 )
 from app.interfaces.http_api.contracts import (
+    ConfirmationOperationResponse,
     PathUUID,
     SaveConfirmationWire,
     WorkoutQuery,
@@ -36,30 +42,30 @@ def _checked_json(payload, request: Request, *, session_id: str | None = None, s
     return JSONResponse(payload, status_code=status_code, headers=NO_STORE)
 def workout_response(response, request: Request) -> JSONResponse:
     return _checked_json(response.model_dump(), request)
-@router.get("/api/profile")
+@router.get("/api/profile", response_model=ProfileResponse)
 async def get_profile(request: Request):
     return workout_response(await request.app.state.business.profile.get_profile(), request)
-@router.get("/api/exercises/equipment")
+@router.get("/api/exercises/equipment", response_model=dict[str, str])
 async def get_exercise_equipment(request: Request):
     check_workout_query(request, set())
     return _checked_json(request.app.state.business.exercise_equipment(), request)
-@router.get("/api/plans/current")
+@router.get("/api/plans/current", response_model=CurrentPlan)
 async def get_current_plan(request: Request):
     check_workout_query(request, set())
     return workout_response(await request.app.state.business.plans.get_current_plan(), request)
-@router.get("/api/plans")
+@router.get("/api/plans", response_model=list[PlanRecord])
 async def list_plans(request: Request):
     check_workout_query(request, set())
     return _checked_json([r.model_dump() for r in await request.app.state.business.plans.list_plans()], request)
-@router.get("/api/plans/{plan_id}")
+@router.get("/api/plans/{plan_id}", response_model=PlanRecord)
 async def get_plan(plan_id: PathUUID, request: Request):
     check_workout_query(request, set())
     return workout_response(await request.app.state.business.plans.get_plan(plan_id), request)
-@router.get("/api/workouts")
+@router.get("/api/workouts", response_model=WorkoutListResult)
 async def list_workouts(request: Request, query: Annotated[WorkoutQuery, Query()]):
     check_workout_query(request, {"date_from", "date_to", "page", "page_size"})
     return workout_response(await request.app.state.business.workouts.list_workouts(WorkoutListArguments.model_validate(query.model_dump())), request)
-@router.get("/api/workouts/{workout_id}")
+@router.get("/api/workouts/{workout_id}", response_model=WorkoutRecord)
 async def get_workout(workout_id: PathUUID, request: Request):
     check_workout_query(request, set())
     return workout_response(await request.app.state.business.workouts.get_workout(workout_id), request)
@@ -75,7 +81,11 @@ def _confirmation_post_response(op: SaveConfirmationOperation, request: Request)
     if CredentialFilter(request.app.state.active_secrets(op.session_id)).contains(detail):
         reject(422, "credential_detected", CREDENTIAL_SAFE_MESSAGE)
     return JSONResponse({"detail": detail}, status_code=business_http_status(err.code), headers=NO_STORE)
-@router.post("/api/sessions/{session_id}/confirmations")
+@router.post(
+    "/api/sessions/{session_id}/confirmations",
+    response_model=ConfirmationOperationResponse,
+    responses={202: {"model": ConfirmationOperationResponse}},
+)
 async def create_confirmation(session_id: PathUUID, payload: SaveConfirmationWire, request: Request):
     check_workout_query(request, set())
     st, session, oid = request.app.state, str(session_id), str(payload.operation_id)
@@ -100,7 +110,7 @@ async def create_confirmation(session_id: PathUUID, payload: SaveConfirmationWir
         task = asyncio.get_running_loop().create_task(execute_new())
         track(task)
         return _confirmation_post_response(await asyncio.shield(task), request)
-@router.get("/api/sessions/{session_id}/confirmations/{operation_id}")
+@router.get("/api/sessions/{session_id}/confirmations/{operation_id}", response_model=ConfirmationOperationResponse)
 async def get_confirmation(session_id: PathUUID, operation_id: PathUUID, request: Request):
     check_workout_query(request, set())
     return _confirmation_object(await request.app.state.confirmations.get(str(session_id), str(operation_id)), 200, request)

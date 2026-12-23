@@ -134,7 +134,7 @@ export function pruneFrom(rounds: ReActRound[], targetEntryId: string): { kept: 
   return { kept, target: undefined };
 }
 
-export interface LedgerRecovery {
+interface LedgerRecovery {
   rounds: ReActRound[];
   watch: { roundId: string; runId: string }[];
   query: { roundId: string; operation: PendingOperation }[];
@@ -216,6 +216,10 @@ const mergeHidden = (existing: Record<string, HiddenNode> | undefined, incoming:
 export const mergeRunTimes = (existing: Pick<ReActRound, "started_at" | "finished_at">, incoming: Pick<ReActRound, "started_at" | "finished_at">) => ({
   started_at: incoming.started_at ?? existing.started_at, finished_at: incoming.finished_at ?? existing.finished_at,
 });
+const mergeThinkingTimes = (existing: Pick<ReActRound, "thinking_started_at" | "thinking_duration_ms">, incoming: Pick<ReActRound, "thinking_started_at" | "thinking_duration_ms">) => ({
+  thinking_started_at: existing.thinking_started_at ?? incoming.thinking_started_at,
+  thinking_duration_ms: existing.thinking_duration_ms ?? incoming.thinking_duration_ms,
+});
 
 export function mergeHistoryRounds(current: ReActRound[], history: ReActRound[], confirmed: ReadonlySet<string> = new Set()): ReActRound[] {
   const id = (r: ReActRound) => r.run_id ?? r.id;
@@ -223,9 +227,9 @@ export function mergeHistoryRounds(current: ReActRound[], history: ReActRound[],
   const merged = history.map((round) => {
     const existing = local.get(id(round));
     if (existing === undefined) return round;
-    if (existing.status === "unknown") return { ...round, ...mergeRunTimes(existing, round) };
+    if (existing.status === "unknown") return { ...round, ...mergeRunTimes(existing, round), ...mergeThinkingTimes(existing, round) };
     const base = existing.status === "running" && round.status !== "running" && round.status !== "unknown" ? round : existing;
-    return { ...base, ...mergeRunTimes(existing, round), entries: mergeEntries(existing, round), hidden: mergeHidden(existing.hidden, round.hidden), pending: unconfirmedPending(existing.pending, confirmed) };
+    return { ...base, ...mergeRunTimes(existing, round), ...mergeThinkingTimes(existing, round), entries: mergeEntries(existing, round), hidden: mergeHidden(existing.hidden, round.hidden), pending: unconfirmedPending(existing.pending, confirmed) };
   });
   const covered = new Set(merged.map(id));
   const extras = current.filter((r) => !covered.has(id(r)));

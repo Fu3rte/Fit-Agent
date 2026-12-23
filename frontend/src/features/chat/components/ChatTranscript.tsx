@@ -1,13 +1,12 @@
-import { Fragment, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Loader2, Pencil, RefreshCw, Undo2 } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Brain, Check, ChevronDown, ChevronRight, Copy, Loader2, Pencil, RefreshCw, Undo2 } from "lucide-react";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Message, MessageContent } from "@/components/ui/message";
 import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "@/components/ui/message-scroller";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import ToolCallCard from "./ToolCallCard";
+import { cn } from "@/lib/utils";
 import MarkdownContent from "./MarkdownContent";
 import UserMessageBubble from "./UserMessageBubble";
 import { AttachmentChips, AttachmentPicker, useAttachmentDrafts } from "./Attachments";
@@ -58,14 +57,157 @@ const ConfirmationResult = ({ display }: { display: ConfirmationDisplay }) => (
   </p>
 );
 
-const RunDuration = ({ round }: { round: ReActRound }) =>
-  round.status === "running" || round.started_at == null || round.finished_at == null ? null : (
-    <MessageScrollerItem messageId={`${round.id}:duration`}>
+function formatRelativeTime(timestampMs: number, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
+  if (diffSec < 60) return "just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+
+function extractRoundThinkingText(round: ReActRound): string {
+  return round.entries
+    .flatMap((entry) =>
+      entry.kind === "assistant"
+        ? entry.content
+            .filter((b): b is Extract<typeof b, { type: "thinking" }> => b.type === "thinking" && b.thinking.length > 0)
+            .map((b) => b.thinking)
+        : [],
+    )
+    .join("\n\n");
+}
+
+function roundHasResponseText(round: ReActRound): boolean {
+  return round.entries.some(
+    (entry) =>
+      entry.kind === "assistant" &&
+      entry.content.some((b) => b.type === "text" && b.text.length > 0),
+  );
+}
+
+function useTicker(active: boolean, intervalMs: number): void {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => setTick((n) => n + 1), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [active, intervalMs]);
+}
+
+function getThinkingTitle(streaming: boolean, hasResponse: boolean, durationMs: number | null): string {
+  if (streaming && !hasResponse) return "正在思考";
+  if (durationMs !== null) {
+    const seconds = Math.max(1, Math.round(durationMs / 1000));
+    return `已思考（用时 ${seconds} 秒）`;
+  }
+  return "已思考";
+}
+
+function RoundThinkingArea({
+  text,
+  streaming,
+  hasResponse,
+  startedAt,
+  durationMs,
+}: {
+  text: string;
+  streaming: boolean;
+  hasResponse: boolean;
+  startedAt?: number;
+  durationMs?: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const titleActive = streaming && !hasResponse;
+  useTicker(titleActive, 1000);
+  const resolvedDuration = durationMs ?? (startedAt !== undefined && !titleActive ? Math.max(0, Date.now() - startedAt) : null);
+  const title = getThinkingTitle(streaming, hasResponse, resolvedDuration);
+  const stopped = !streaming && !hasResponse;
+
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex h-[34px] w-full items-center gap-1.5 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <span className={cn("inline-flex shrink-0", stopped && "opacity-60")}>
+          <Brain aria-hidden className="size-4" />
+        </span>
+        <span className={cn(titleActive && "thinking-shimmer")}>{title}</span>
+        {open ? <ChevronDown aria-hidden className="size-3.5 shrink-0" /> : <ChevronRight aria-hidden className="size-3.5 shrink-0" />}
+      </button>
+      {open ? (
+        <div className="mt-1 whitespace-pre-wrap break-words border-l border-border pl-3.5 text-sm leading-relaxed text-muted-foreground">
+          {text}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function extractRoundReplyText(round: ReActRound): string {
+  return round.entries
+    .flatMap((entry) =>
+      entry.kind === "assistant"
+        ? entry.content
+            .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && b.text.length > 0)
+            .map((b) => b.text)
+        : [],
+    )
+    .join("\n\n");
+}
+
+function CopyReplyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  const handleCopy = () => {
+    const clip = globalThis.navigator?.clipboard;
+    if (!clip?.writeText) return;
+    void clip.writeText(text).then(() => {
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  };
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-label="复制回复"
+      onClick={handleCopy}
+      className="size-7 text-muted-foreground hover:text-foreground"
+    >
+      {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+    </Button>
+  );
+}
+
+function RoundFooter({ round, now }: { round: ReActRound; now: number }) {
+  if (round.status === "running") return null;
+  const timestamp = round.finished_at ?? round.started_at ?? null;
+  const replyText = extractRoundReplyText(round);
+  if (timestamp === null && replyText.length === 0) return null;
+  return (
+    <MessageScrollerItem messageId={`${round.id}:meta`} className="-mt-7">
       <Message align="start"><MessageContent>
-        <p className="text-sm text-muted-foreground">{`用时 ${((round.finished_at - round.started_at) / 1000).toFixed(1)} 秒`}</p>
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {timestamp !== null && <span>{formatRelativeTime(timestamp, now)}</span>}
+          {replyText.length > 0 && <CopyReplyButton text={replyText} />}
+        </div>
       </MessageContent></Message>
     </MessageScrollerItem>
   );
+}
 
 function Entry(props: {
   entry: ReActEntry; roundId: string; sessionId: string; onWithdraw: (roundId: string, steeringId: string) => void;
@@ -80,7 +222,7 @@ function Entry(props: {
       : entry.workout ? { kind: "workout" as const, proposalId: entry.workout.proposal_id, body: <WorkoutProposalFields proposal={entry.workout} /> }
       : entry.plan ? { kind: "plan" as const, proposalId: entry.plan.proposal_id, body: <PlanFields content={entry.plan.payload} /> }
       : null;
-    if (prepared === null) return <ToolCallCard {...entry} />;
+    if (prepared === null) return null;
     return (
       <Message align="start"><MessageContent>
         <Bubble variant="secondary" align="start" className="w-full max-w-full"><BubbleContent className="w-full">{prepared.body}</BubbleContent></Bubble>
@@ -128,32 +270,14 @@ function Entry(props: {
     <Message align="start"><MessageContent>
       {entry.content.map((block) => {
         if (block.type === "text") return block.text ? (
-          <Bubble key={block.content_index} variant="secondary" align="start">
-            <BubbleContent><MarkdownContent text={block.text} streaming={!entry.stop_reason} /></BubbleContent>
-          </Bubble>
+          <div
+            key={block.content_index}
+            className="min-w-0 max-w-full border-0 bg-transparent p-0 text-[16px] leading-[28px] text-foreground shadow-none wrap-break-word"
+          >
+            <MarkdownContent text={block.text} streaming={!entry.stop_reason} />
+          </div>
         ) : null;
-        if (block.type === "thinking") return block.thinking ? (
-          <Collapsible key={block.content_index} defaultOpen={false} className="order-first text-sm">
-            <CollapsibleTrigger asChild>
-              <Button type="button" variant="ghost" size="sm" aria-label="思考内容" className="group">
-                思考<ChevronDown aria-hidden className="size-4 transition-transform group-data-[state=open]:rotate-180" />
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="whitespace-pre-wrap break-words px-3 py-2 text-muted-foreground">{block.thinking}</CollapsibleContent>
-          </Collapsible>
-        ) : null;
-        const truncated = entry.stop_reason === "length";
-        const state = truncated ? "未执行" : "生成中";
-        return !entry.stop_reason || truncated ? (
-          <Collapsible key={block.content_index} defaultOpen={false} className="text-sm">
-            <CollapsibleTrigger asChild>
-              <Button type="button" variant="ghost" size="sm" aria-label={`${block.name} ${state}的调用参数`}>
-                {`${block.name} · ${state}`}<ChevronDown aria-hidden className="size-4" />
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent><pre className="whitespace-pre-wrap break-all">{JSON.stringify(block.arguments, null, 2)}</pre></CollapsibleContent>
-          </Collapsible>
-        ) : null;
+        return null;
       })}
       {entry.stop_reason === "length" && <p role="status" className="text-sm text-muted-foreground">回答达到输出上限，内容未完成</p>}
       {entry.stop_reason === "aborted" && <p role="status" className="text-sm text-muted-foreground">已取消</p>}
@@ -162,10 +286,13 @@ function Entry(props: {
 }
 
 const isVisibleEntry = (entry: ReActEntry): boolean =>
-  entry.kind === "tool" ||
-  (entry.kind === "user" ? !!entry.request || (entry.attachments?.length ?? 0) > 0
-    : entry.content.some((b) => b.type === "text" ? !!b.text : b.type === "thinking" ? !!b.thinking : !entry.stop_reason) ||
-      entry.stop_reason === "length" || entry.stop_reason === "aborted");
+  entry.kind === "tool"
+    ? Boolean(entry.profile || entry.workout || entry.plan)
+    : entry.kind === "user"
+      ? !!entry.request || (entry.attachments?.length ?? 0) > 0
+      : entry.content.some((b) => b.type === "text" && !!b.text) ||
+        entry.stop_reason === "length" ||
+        entry.stop_reason === "aborted";
 
 export default function ChatTranscript(props: {
   sessionId: string; rounds: ReActRound[]; stoppingRoundId: string | null;
@@ -176,12 +303,40 @@ export default function ChatTranscript(props: {
   onConfirm: ConfirmFn; onRetryConfirmation: (operationId: string) => void;
   onEdit: (entryId: string, text: string, attachments: AttachmentDraft[]) => Promise<boolean>;
   onRegenerate: (entryId: string) => void;
+  scrollTarget?: { token: number; runId?: string; entryId?: string } | null;
+  overviewOpen?: boolean;
 }) {
-  const { sessionId, rounds, stoppingRoundId, onRetry, onWithdraw, retrying, canEdit, canConfirm, proposals, confirmations, onConfirm, onRetryConfirmation, onEdit, onRegenerate } = props;
+  const { sessionId, rounds, stoppingRoundId, onRetry, onWithdraw, retrying, canEdit, canConfirm, proposals, confirmations, onConfirm, onRetryConfirmation, onEdit, onRegenerate, scrollTarget, overviewOpen = false } = props;
   const [editing, setEditing] = useState<EditState>(null);
   const [editSubmitting, setEditSubmitting] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const drafts = useAttachmentDrafts();
   const editInstanceRef = useRef(0);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!scrollTarget) return;
+    const root = scrollerRef.current;
+    if (!root) return;
+    const byEntry = scrollTarget.entryId
+      ? root.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(scrollTarget.entryId)}"]`)
+      : null;
+    const target = byEntry ?? (scrollTarget.runId
+      ? root.querySelector<HTMLElement>(`[data-run-id="${CSS.escape(scrollTarget.runId)}"]`)
+      : null);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.add("rounded-xl", "ring-2", "ring-ring/40");
+    const timer = window.setTimeout(() => {
+      target.classList.remove("rounded-xl", "ring-2", "ring-ring/40");
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [scrollTarget]);
 
   const startEdit = (entry: ReActEntry) => {
     if (entry.kind !== "user" || entry.entry_id === undefined) return;
@@ -203,25 +358,64 @@ export default function ChatTranscript(props: {
   };
 
   return (
-    <MessageScrollerProvider autoScroll defaultScrollPosition="end" scrollPreviousItemPeek={64}>
+    <MessageScrollerProvider autoScroll defaultScrollPosition="end" scrollEdgeThreshold={40} scrollPreviousItemPeek={64}>
+      <div ref={scrollerRef} className="flex min-h-0 flex-1 flex-col">
       <MessageScroller className="min-h-0 flex-1">
-        <MessageScrollerViewport className="pt-10 pb-10">
-          <MessageScrollerContent aria-busy={rounds.some((r) => r.status === "running")} className="mx-auto w-full max-w-4xl gap-10 px-6">
+        <MessageScrollerViewport className="pt-10 pb-0">
+          <div
+            className={cn(
+              "min-h-full w-full transition-[padding-right]",
+              overviewOpen
+                ? "pr-[288px] duration-[240ms] ease-out xl:pr-[316px]"
+                : "pr-0 duration-[460ms] ease-in-out",
+            )}
+          >
+          <MessageScrollerContent aria-busy={rounds.some((r) => r.status === "running")} className="mx-auto w-full max-w-[min(840px,calc(100%-40px))] gap-10 px-[44px] pb-6">
             {rounds.map((round) => {
               const suppressLengthError = round.status === "failed" && round.error === "回答达到输出上限，内容未完成" &&
                 round.entries.some((e) => e.kind === "assistant" && e.stop_reason === "length");
+              const visibleEntries = round.entries.filter(isVisibleEntry);
+              const firstUserIndex = visibleEntries.findIndex((e) => e.kind === "user");
+              const headEntries = firstUserIndex === 0 ? visibleEntries.slice(0, 1) : [];
+              const bodyEntries = firstUserIndex === 0 ? visibleEntries.slice(1) : visibleEntries;
+              const thinkingText = extractRoundThinkingText(round);
+              const showThinking = thinkingText.length > 0;
+              const hasResponse = roundHasResponseText(round);
+              const renderEntry = (entry: ReActEntry) => (
+                <MessageScrollerItem
+                  key={entry.id}
+                  messageId={entry.id}
+                  data-run-id={round.run_id ?? undefined}
+                  data-entry-id={entry.entry_id ?? undefined}
+                >
+                  <Entry entry={entry} roundId={round.id} sessionId={sessionId} onWithdraw={onWithdraw}
+                    canEdit={canEdit} canRegenerate={round.confirmation === undefined} editing={editing} editSubmitting={editSubmitting}
+                    drafts={drafts} proposals={proposals} attempts={confirmations} confirmOpen={canConfirm} onConfirm={onConfirm}
+                    onStartEdit={startEdit} onEditTextChange={(text) => setEditing((cur) => (cur === null ? null : { ...cur, text }))}
+                    onCloseEdit={closeEdit} onEdit={submitEdit} onRegenerate={onRegenerate} />
+                </MessageScrollerItem>
+              );
               return (
                 <Fragment key={round.id}>
-                  {round.entries.filter(isVisibleEntry).map((entry) => (
-                    <MessageScrollerItem key={entry.id} messageId={entry.id}>
-                      <Entry entry={entry} roundId={round.id} sessionId={sessionId} onWithdraw={onWithdraw}
-                        canEdit={canEdit} canRegenerate={round.confirmation === undefined} editing={editing} editSubmitting={editSubmitting}
-                        drafts={drafts} proposals={proposals} attempts={confirmations} confirmOpen={canConfirm} onConfirm={onConfirm}
-                        onStartEdit={startEdit} onEditTextChange={(text) => setEditing((cur) => (cur === null ? null : { ...cur, text }))}
-                        onCloseEdit={closeEdit} onEdit={submitEdit} onRegenerate={onRegenerate} />
+                  {headEntries.map(renderEntry)}
+                  {showThinking && (
+                    <MessageScrollerItem
+                      messageId={`${round.id}:thinking`}
+                      className={bodyEntries.length > 0 ? "-mb-6" : undefined}
+                    >
+                      <Message align="start"><MessageContent>
+                        <RoundThinkingArea
+                          text={thinkingText}
+                          streaming={round.status === "running"}
+                          hasResponse={hasResponse}
+                          startedAt={round.thinking_started_at}
+                          durationMs={round.thinking_duration_ms}
+                        />
+                      </MessageContent></Message>
                     </MessageScrollerItem>
-                  ))}
-                  <RunDuration round={round} />
+                  )}
+                  {bodyEntries.map(renderEntry)}
+                  <RoundFooter round={round} now={now} />
                   {round.confirmation !== undefined && (
                     <MessageScrollerItem messageId={`${round.id}:confirmation`}><ConfirmationResult display={round.confirmation} /></MessageScrollerItem>
                   )}
@@ -267,9 +461,17 @@ export default function ChatTranscript(props: {
               </MessageScrollerItem>
             ))}
           </MessageScrollerContent>
+          </div>
         </MessageScrollerViewport>
-        <MessageScrollerButton />
+        <MessageScrollerButton
+          className={cn(
+            overviewOpen
+              ? "right-[308px] duration-[240ms] ease-out xl:right-[336px]"
+              : "right-5 duration-[460ms] ease-in-out",
+          )}
+        />
       </MessageScroller>
+      </div>
     </MessageScrollerProvider>
   );
 }

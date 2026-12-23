@@ -1,7 +1,7 @@
 import { layout, prepareWithSegments, walkLineRanges, type PreparedTextWithSegments } from "@chenglou/pretext";
 import { BUBBLE, bubbleContentMaxWidth } from "./bubbleContract";
 
-export interface WrapMetrics { lineCount: number; height: number; maxLineWidth: number; }
+interface WrapMetrics { lineCount: number; height: number; maxLineWidth: number; }
 const preparedCache = new Map<string, PreparedTextWithSegments>();
 
 export function prepareBubbleText(text: string): PreparedTextWithSegments {
