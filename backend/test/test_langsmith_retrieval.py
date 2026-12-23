@@ -1,6 +1,5 @@
 import asyncio
 import copy
-import json
 from uuid import uuid4
 
 import pytest
@@ -196,13 +195,11 @@ def test_sdk_identity_includes_new_module():
 
 def test_validated_parameters_match_frozen_baseline():
     values = lr.validated_parameters()
-    assert values["fusion"] == "rrf"
-    assert values["rrf_k"] == 60
-    assert values["bm25_depth"] == 100
-    assert values["dense_depth"] == 100
+    assert values["retriever"] == "fts5_dual"
     assert values["threshold"] == 0.0
     assert values["candidate_pool_limit"] == 20
     assert values["final_input_limit"] == 5
+    assert values["recall_limit"] == 20
 
 
 def test_target_query_rejects_wrong_digest_and_cache_text(dataset):
@@ -277,22 +274,6 @@ async def test_evaluator_rejects_identity_mismatch(dataset, reviewed):
         await evaluator(inputs, {**outputs, "dataset_content_sha256": "0" * 64}, reference)
     with pytest.raises(ValueError, match="输出检索组"):
         await evaluator(inputs, {**outputs, "strategy": "bm25"}, reference)
-
-
-def test_query_cache_identity_mismatch_is_rejected(tmp_path, monkeypatch):
-    identity = {
-        "model": "test-model",
-        "dimensions": 2,
-        "encoding_rule_version": "test",
-    }
-    monkeypatch.setattr(support, "CACHE_ROOT", tmp_path)
-    path = support.cache_path(identity)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"identity": {"other": True}, "entries": []}), encoding="utf-8"
-    )
-    with pytest.raises(support.EvaluationBlocked, match="身份不一致"):
-        support.read_query_cache(identity, [])
 
 
 def test_sync_is_idempotent_and_completes_missing_examples(dataset, isolated_root):

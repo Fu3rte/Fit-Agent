@@ -31,7 +31,7 @@ from langfuse.experiment import ExperimentItemResult, ExperimentResult
 from evaluation import langfuse_retrieval as lf
 from evaluation import retrieval
 from evaluation import retrieval_support as support
-from evaluation.contracts import RelevanceLabel, RetrievalInput
+from evaluation.contracts import RETRIEVAL_METRICS, RelevanceLabel, RetrievalInput
 from evaluation.dataset import load_for_evaluation
 from evaluation.retrieval import upload_payload
 from evaluation.retrieval_metrics import evaluate
@@ -269,7 +269,7 @@ def test_sdk_identity_includes_new_module():
 
 def test_validated_parameters_match_frozen_baseline():
     v = lf.validated_parameters()
-    assert (v["fusion"], v["rrf_k"], v["bm25_depth"], v["dense_depth"], v["threshold"], v["candidate_pool_limit"], v["final_input_limit"]) == ("rrf", 60, 100, 100, 0.0, 20, 5)
+    assert (v["retriever"], v["threshold"], v["candidate_pool_limit"], v["final_input_limit"], v["recall_limit"]) == ("fts5_dual", 0.0, 20, 5, 20)
 
 
 def test_target_query_rejects_wrong_digest_and_cache_text(dataset):
@@ -290,7 +290,7 @@ async def test_evaluator_matches_existing_metrics(dataset, reviewed):
     result = await lf.make_evaluator("hybrid", lf.dataset_binding(dataset), reviewed)(input=inputs, output=outputs, expected_output=reference_outputs, metadata=None)
     item = RetrievalInput(query_id=query_id, expect_empty=False, labels=[RelevanceLabel(exercise_id=label["exercise_id"], grade=label["grade"]) for label in reference["labels"]], candidate_pool=pool, final_model_input=final)
     assert feedback_map(result) == {metric.name: metric.value for metric in evaluate(item).metrics}
-    assert list(feedback_map(result)) == list(lf.RETRIEVAL_METRICS)
+    assert list(feedback_map(result)) == list(RETRIEVAL_METRICS)
 
 
 async def test_evaluator_empty_samples_only_report_false_return(dataset, reviewed):

@@ -13,10 +13,8 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.application.business import retrieval_text as rt
 from app.application.business.catalog import Catalog
-from app.application.business.retrieval_embedding import EmbeddingClient
 from app.application.business.retrieval_frozen import frozen_values
 from app.application.business.retrieval_index import (
-    MilvusConnection,
     RetrievalCorpus,
     sha256,
 )
@@ -28,11 +26,7 @@ from app.application.business.retrieval_response import (
     build_search_stage,
     encoded_length,
 )
-from app.application.business.retrieval_search import (
-    RetrievalCandidate,
-    search_vectors,
-    validate_parameters,
-)
+from app.application.business.retrieval_search import RetrievalCandidate
 from evaluation import retrieval_support as support
 from evaluation.contracts import (
     RETRIEVAL_METRICS,
@@ -75,7 +69,7 @@ def identity() -> dict:
         support.DATASET / "action-field-mappings.json",
     ]
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=support.REPO, check=True, capture_output=True, text=True, timeout=30).stdout.strip()
-    return {"head": head, "files": {p.relative_to(support.BACKEND).as_posix(): sha256(p) for p in paths}, "versions": {n: version(n) for n in ("mteb", "langfuse", "pymilvus", "openai")}}
+    return {"head": head, "files": {p.relative_to(support.BACKEND).as_posix(): sha256(p) for p in paths}, "versions": {n: version(n) for n in ("mteb", "langfuse", "openai")}}
 
 def _retrieval_inputs(queries: list[dict], projections: dict, catalog: Catalog, evaluated_by_query: dict, expected_threshold: float | None) -> list[RetrievalInput]:
     require(set(projections) == {item["id"] for item in queries}, "候选证据与查询 ID 不一致")
@@ -399,19 +393,15 @@ async def collect_dataset(args) -> None:
         require(type(args.limit) is int and 0 < args.limit <= len(selected), "子集规模必须位于 1 到批准查询数量之间")
         selected = selected[: args.limit]
     require(len({i["query_id"] for i in selected}) == len(selected), "子集查询 ID 重复")
-    values = frozen_values()
-    params = {"fusion": values["fusion"], "rrf_k": values["rrf_k"] if args.rrf_k is None else args.rrf_k, "bm25_depth": values["bm25_depth"] if args.depth is None else args.depth, "dense_depth": values["dense_depth"] if args.depth is None else args.depth, "threshold": values["threshold"], "candidate_pool_limit": values["candidate_pool_limit"], "final_input_limit": values["final_input_limit"]}
+    params = frozen_values()
     require(args.frozen is None, "新数据入口不接受冻结来源参数")
-    validate_parameters("评测", params["rrf_k"], support.RECALL_LIMIT, params["bm25_depth"], params["dense_depth"])
     require(params["threshold"] is None or math.isfinite(params["threshold"]), "门槛非法")
     groups = list(args.groups)
     if args.rerank:
         require("hybrid" in groups and RERANK_GROUP not in groups, "重排实验必须选择 hybrid 组且由 --rerank 生成独立实验身份")
     dataset_id = dataset.identity()
-    vector_id = support.query_vector_identity(EmbeddingClient.from_env().config, corpus, dataset_id)
-    vectors = support.read_query_cache(vector_id, [{"id": i["query_id"], "query": i["query"]} for i in selected])[0] if any(g != "bm25" for g in groups) else {}
     document = base_document("live", dataset.version)
-    document.update(dataset=dataset_id, parameters=params, query_ids=[i["query_id"] for i in selected], vector_cache_identity=vector_id, embedding_requests=0, timing_scope="cached_vector_search_and_response", observation_scope="new_evaluation_dataset_full_run")
+    document.update(dataset=dataset_id, parameters=params, query_ids=[i["query_id"] for i in selected], timing_scope="fts5_search_and_response", observation_scope="new_evaluation_dataset_full_run")
     if args.limit is not None or args.sample is not None:
         document["sample_scope"] = {"kind": "validation_selection" if args.sample is not None else "validation_subset", "limit": args.limit, "query_ids": [i["query_id"] for i in selected]}
         document["observation_scope"] = "new_evaluation_dataset_subset"
@@ -419,22 +409,22 @@ async def collect_dataset(args) -> None:
         document["experiments"] = {"hybrid": support.EXPERIMENT_BASELINE, RERANK_GROUP: support.EXPERIMENT_RERANK}
     mappings = rt.load_mappings()
     async with AsyncExitStack() as stack:
-        db = await stack.enter_async_context(MilvusConnection.from_env())
         rerank_client = rerank_id = None
         if args.rerank:
             rerank_client = await stack.enter_async_context(RerankClient.from_env())
             rerank_id = RerankIdentity.from_config(rerank_client.config)
             document["rerank_identity"] = {"model": rerank_id.model, "endpoint": rerank_id.endpoint, "text_version": rerank_id.text_version}
-        collection, document["index_identity"] = await support.open_published(db, corpus)
+        retriever, _collection, document["index_identity"] = await support.open_published(corpus)
+        stack.push_async_callback(retriever.close)
         for group in groups:
             projections, timings, rerank_projections = {}, {}, {}
             for item in selected:
                 qid, started = item["query_id"], now()
                 if args.rerank and group == "hybrid":
-                    comp = await support.execute_comparison_query(db, collection, corpus, mappings, item, vectors[qid], group=group, rrf_k=params["rrf_k"], bm25_depth=params["bm25_depth"], dense_depth=params["dense_depth"], threshold=params["threshold"], rerank_client=rerank_client, rerank_identity=rerank_id)
+                    comp = await support.execute_comparison_query(retriever, corpus, mappings, item, threshold=params["threshold"], rerank_client=rerank_client, rerank_identity=rerank_id)
                     projections[qid], rerank_projections[qid] = comp[support.EXPERIMENT_BASELINE], comp[support.EXPERIMENT_RERANK]
                 else:
-                    projections[qid] = await support.execute_query(db, collection, corpus, mappings, item, vectors[qid] if group != "bm25" else [], group=group, rrf_k=params["rrf_k"], bm25_depth=params["bm25_depth"], dense_depth=params["dense_depth"], threshold=params["threshold"])
+                    projections[qid] = await support.execute_query(retriever, corpus, mappings, item, threshold=params["threshold"] if group in RERANK_THRESHOLD_GROUPS else None)
                 timings[qid] = {"start_time": started, "end_time": now()}
             document["groups"][group] = validate_group(dataset, group, projections, timings, corpus.catalog, mappings, params["threshold"] if group in RERANK_THRESHOLD_GROUPS else None, selected)
             if rerank_projections:
@@ -452,25 +442,18 @@ async def collect_legacy(args) -> None:
     adaptation, purposes = support.load_adaptation()
     deferred = adaptation["deferred_query_ids"]
     selected = [i for i in load_queries(args.legacy_split) if i["id"] not in deferred]
-    values = frozen_values()
-    params = {"fusion": values["fusion"], "rrf_k": values["rrf_k"] if args.rrf_k is None else args.rrf_k, "bm25_depth": values["bm25_depth"] if args.depth is None else args.depth, "dense_depth": values["dense_depth"] if args.depth is None else args.depth, "threshold": values["threshold"]}
+    params = frozen_values()
     if args.legacy_split == "holdout":
-        require(args.frozen is not None and args.rrf_k is None and args.depth is None, "留出运行需要 --frozen 开发集证据，且不得覆盖参数")
+        require(args.frozen is not None, "留出运行需要 --frozen 开发集证据")
         frozen = support.load_document(args.frozen)
         require(frozen["mode"] == "live" and frozen["split"] == "dev" and frozen["dataset_sha256"] == sha256(support.QUERIES_PATH) and frozen["identity"] == identity(), "冻结来源与当前数据或代码不一致")
         params = frozen["parameters"]
-    else:
-        require(args.frozen is None, "开发集通过 --rrf-k / --depth 指定参数")
-    require(params["fusion"] == "rrf", "冻结来源必须使用 RRF 融合")
-    validate_parameters("评测", params["rrf_k"], support.LEGACY_RECALL_LIMIT, params["bm25_depth"], params["dense_depth"])
     require(params["threshold"] is None or math.isfinite(params["threshold"]), "门槛非法")
-    vector_id = support.query_vector_identity(EmbeddingClient.from_env().config, corpus)
-    vectors = support.read_query_cache(vector_id, selected)[0] if any(g != "bm25" for g in args.groups) else {}
     document = base_document("live", args.legacy_split, staged=False)
-    document.update(parameters=params, deferred_query_ids=deferred, query_ids=[i["id"] for i in selected], vector_cache_identity=vector_id, embedding_requests=0, timing_scope="cached_vector_search_and_response", observation_scope="previously_observed_holdout_regression" if args.legacy_split == "holdout" else "development", dataset_sha256=sha256(support.QUERIES_PATH), adaptation_sha256=sha256(support.ADAPTATION_PATH))
+    document.update(parameters=params, deferred_query_ids=deferred, query_ids=[i["id"] for i in selected], timing_scope="fts5_search_and_response", observation_scope="previously_observed_holdout_regression" if args.legacy_split == "holdout" else "development", dataset_sha256=sha256(support.QUERIES_PATH), adaptation_sha256=sha256(support.ADAPTATION_PATH))
     mappings, adapted = rt.load_mappings(), {r["id"]: r for r in adaptation["rows"]}
-    async with MilvusConnection.from_env() as db:
-        collection, index_id = await support.open_published(db, corpus)
+    retriever, _collection, index_id = await support.open_published(corpus)
+    try:
         document["index_identity"] = index_id
         if args.legacy_split == "holdout":
             require(index_id == frozen["index_identity"], "发布索引与开发集冻结来源不一致")
@@ -480,10 +463,12 @@ async def collect_legacy(args) -> None:
             for item in selected:
                 qid, started = item["id"], now()
                 evaluated = support.effective_conditions(item, corpus.catalog, mappings, purposes[qid], adapted[qid]["temporary_mapping"])
-                recalled = await search_vectors(db, collection, corpus.catalog, item["query"], vectors[qid] if group != "bm25" else [], conditions=evaluated.conditions, rrf_k=params["rrf_k"], bm25_depth=params["bm25_depth"], dense_depth=params["dense_depth"], limit=support.LEGACY_RECALL_LIMIT, mode=group)
-                projections[qid] = support.project_legacy_response(corpus.catalog, recalled, evaluated, params["threshold"] if group == "hybrid" else None)
+                recall = await retriever.search(item["query"], conditions=evaluated.conditions, limit=support.LEGACY_RECALL_LIMIT)
+                projections[qid] = support.project_legacy_response(corpus.catalog, recall.candidates, evaluated, params["threshold"] if group == "hybrid" else None)
                 timings[qid] = {"start_time": started, "end_time": now()}
             document["groups"][group] = {"status": "complete", "metrics": validate_legacy_projections(selected, projections, corpus.catalog), "projections": projections, "timings": timings}
+    finally:
+        await retriever.close()
     require(document["identity"] == identity(), "运行期间代码或数据改变，拒绝记录有效结果")
     settle_document(document)
     save_result(document)
@@ -521,7 +506,7 @@ def _upload_payload(document: dict, group: str, name: str, rows: list[dict], met
 def _parameter_metadata(document: dict) -> dict:
     if "parameters" not in document:
         return {}
-    allowed = ("fusion", "rrf_k", "alpha", "bm25_depth", "dense_depth", "threshold", "candidate_pool_limit", "final_input_limit", "recall_limit")
+    allowed = ("retriever", "fusion", "rrf_k", "alpha", "bm25_depth", "dense_depth", "threshold", "candidate_pool_limit", "final_input_limit", "recall_limit")
     return {"parameters": {k: v for k, v in document["parameters"].items() if k in allowed}}
 
 def _check_scores(scores: dict, pool: list, label: str = "上传") -> None:
@@ -643,8 +628,6 @@ def main() -> None:
     sample = live.add_mutually_exclusive_group()
     sample.add_argument("--limit", type=int, help="仅执行批准查询的前 N 条，用于本地验证，不作为正式成绩上传")
     sample.add_argument("--sample", choices=("validation",), help="使用与 Langfuse 验证一致的 6 条已批准查询，不作为正式成绩上传")
-    live.add_argument("--rrf-k", type=int, help="RRF 平滑参数，默认读取正式运行配置")
-    live.add_argument("--depth", type=int)
     live.add_argument("--frozen", type=Path)
     replay = commands.add_parser("rescore", help="对历史 compare.json 的实际候选按 MTEB 重新评分")
     replay.add_argument("--source", type=Path, required=True)

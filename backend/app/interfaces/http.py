@@ -87,7 +87,7 @@ _health_service: SleepSyncService | None = None
 
 
 def retrieval_secret() -> str | None:
-    value = os.environ.get("DASHSCOPE_API_KEY")
+    value = os.environ.get("RERANKER_API_KEY")
     return value if value and value.strip() else None
 def health_secrets() -> tuple[str, ...]:
     runtime = _health_service.runtime_secrets() if _health_service is not None else ()

@@ -44,7 +44,7 @@ def _reranked_candidates(pool: tuple[RetrievalCandidate, ...], rerank) -> list[R
         _req(not isinstance(rank, bool) and isinstance(rank, int) and 0 <= rank < len(pool) and rank not in seen_ranks and pool[rank].id == eid, f"重排原排名非法或重复: {rank}")
         _req(not isinstance(score, bool) and isinstance(score, (int, float)) and math.isfinite(val := float(score)) and 0.0 <= val <= 1.0, "重排分数必须为 0 到 1 之间的有限值")
         _req(prev is None or val <= prev[0], "重排结果未按分数降序排列")
-        _req(prev is None or val != prev[0] or rank >= prev[1], "重排同分未保持原 RRF 顺序")
+        _req(prev is None or val != prev[0] or rank >= prev[1], "重排同分未保持原候选顺序")
         prev, ordered = (val, rank), [*ordered, by_id[eid]]
         seen_ids.add(eid)
         seen_ranks.add(rank)

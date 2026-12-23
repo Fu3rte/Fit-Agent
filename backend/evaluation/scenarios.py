@@ -886,17 +886,17 @@ def generation_identity(model) -> dict:
     return {"model": canonical_json(model_identity_summary(model)), "prompt_version": sha256_text(build_system_prompt())}
 
 def retrieval_identity() -> dict:
-    from app.application.business.retrieval_config import load_embedding_config
+    from app.application.business.retrieval_config import load_rerank_config
     from app.application.business.retrieval_index import RetrievalCorpus
     from app.application.business.retrieval_text import ENCODING_RULE_VERSION
-    from evaluation.retrieval_support import query_vector_identity
 
     identity: dict[str, Any] = {"strategy": canonical_json(frozen_values()), "encoding_rule_version": ENCODING_RULE_VERSION}
     missing = []
     try:
-        config = load_embedding_config()
-        identity["model"] = canonical_json({"model": config.model, "dimensions": config.dimensions, "base_url": sanitize_endpoint(config.base_url)})
-        identity["query_vector_identity"] = canonical_json(query_vector_identity(config, RetrievalCorpus.load()))
+        config = load_rerank_config()
+        corpus = RetrievalCorpus.load()
+        identity["rerank_model"] = canonical_json({"model": config.model, "endpoint": sanitize_endpoint(config.endpoint)})
+        identity["corpus_sources"] = canonical_json(corpus.sources)
     except Exception as error:
         missing.append(f"retrieval:{type(error).__name__}")
     identity["missing"] = missing
@@ -944,7 +944,9 @@ def executed_index_identity(records: Sequence[SearchStageRecord], retrieval: dic
     retrieval["experiment"] = "rerank" if experiments == {"rerank"} else "rrf_baseline"
 
 def _retrieval_secret() -> str | None:
-    value = os.environ.get("DASHSCOPE_API_KEY")
+    from app.application.business.retrieval_config import RERANK_API_KEY_VARIABLE
+
+    value = os.environ.get(RERANK_API_KEY_VARIABLE)
     return value if value and value.strip() else None
 
 def _active_secrets(model) -> tuple[str, ...]:

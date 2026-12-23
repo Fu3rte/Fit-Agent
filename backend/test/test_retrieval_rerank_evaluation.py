@@ -226,7 +226,7 @@ def test_validate_projections_rebuilds_rerank_stage(dataset):
         ),
         (
             lambda row: row["rerank"]["scored"].pop(),
-            "数量",
+            "等长",
         ),
         (
             lambda row: row["rerank"]["scored"][0].update({"rrf_rank": 19}),
@@ -234,7 +234,7 @@ def test_validate_projections_rebuilds_rerank_stage(dataset):
         ),
         (
             lambda row: row["rerank"]["scored"][0].update({"id": "9999"}),
-            "候选池",
+            "ID 非法或重复",
         ),
         (
             lambda row: row["rerank"]["scored"].reverse(),
@@ -353,7 +353,7 @@ def test_document_replays_without_models_or_database(evaluated_document, monkeyp
         "app.application.business.retrieval_rerank.RerankClient.rerank", forbidden
     )
     monkeypatch.setattr(
-        "evaluation.retrieval_support.search_vectors", forbidden
+        "app.application.business.retrieval_search.FtsRetriever.search", forbidden
     )
     report = replay_document(document)
     assert report["status"] == "complete"
@@ -576,21 +576,3 @@ def test_langfuse_rerank_target_evidence_replays(dataset):
     )
     assert metadata["experiment"] == support.EXPERIMENT_RERANK
     assert metadata["rerank_identity"]["endpoint_sha256"] == support.sha256_text(ENDPOINT)
-
-
-def test_vector_cache_identity_does_not_depend_on_rerank():
-    from types import SimpleNamespace
-
-    from app.application.business.retrieval_index import RetrievalCorpus
-
-    identity = support.query_vector_identity(
-        SimpleNamespace(
-            model="test-embedding",
-            dimensions=1024,
-            base_url="https://example.invalid/compatible-mode/v1",
-        ),
-        RetrievalCorpus.load(),
-    )
-    text = support.json_text(identity)
-    assert "rerank" not in text.casefold()
-    assert "RERANKER" not in text

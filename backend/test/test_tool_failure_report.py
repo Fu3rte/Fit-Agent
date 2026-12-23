@@ -72,7 +72,7 @@ def test_credentials_guard_is_read_only(tmp_path):
     models = tmp_path / "models.json"
     auth.write_text('{"api_key":"auth-secret-value"}', encoding="utf-8")
     models.write_text(json.dumps({"api": "openai-completions", "provider": "test", "model": "test", "base_url": "https://model-user:model%2Dsecret@example.com/v1"}), encoding="utf-8")
-    guard = credential_guard_for({"FIT_AGENT_MILVUS_URI": "http://user-name:secret-pass@localhost:19530"}, auth, journal, models)
+    guard = credential_guard_for({"RERANKER_BASE_URL": "http://user-name:secret-pass@localhost:19530"}, auth, journal, models)
     assert guard.contains("secret-pass") and guard.contains("auth-secret-value")
     assert guard.contains("model-user") and guard.contains("model-secret") and guard.contains("model%2Dsecret")
     models.write_text('{"base_url":"https://user:private-value@example.com"}', encoding="utf-8")

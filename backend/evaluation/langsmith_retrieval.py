@@ -16,9 +16,8 @@ from langsmith.schemas import Example
 from langsmith.utils import LangSmithNotFoundError
 
 from app.application.business import retrieval_text as rt
-from app.application.business.retrieval_embedding import EmbeddingClient
-from app.application.business.retrieval_index import MilvusConnection, RetrievalCorpus
-from app.application.business.retrieval_search import HybridRetriever
+from app.application.business.retrieval_index import RetrievalCorpus
+from app.application.business.retrieval_search import FtsRetriever
 from evaluation import retrieval_platform as rp
 from evaluation import retrieval_support as support
 from evaluation.contracts import RETRIEVAL_METRICS
@@ -34,8 +33,8 @@ _REEXPORTS = (
     "ConcurrencyRecorder", "RpcRecorder", "_labels", "comparison_report", "expected_feedback",
     "expected_feedback_keys", "now", "parity_report", "require_reviewed_candidates",
     "review_evidence", "stable_example_id", "target_query", "EXPERIMENT_METADATA_KEYS",
-    "MAX_CONCURRENCY", "NUM_REPETITIONS", "ObservedMilvus", "RetrievalTarget", "_group_failure",
-    "_verify_metadata", "dataset_binding", "load_vectors", "retrieval_input",
+    "MAX_CONCURRENCY", "NUM_REPETITIONS", "RetrievalTarget", "_group_failure",
+    "_verify_metadata", "dataset_binding", "retrieval_input",
     "select_formal_queries", "select_validation_queries", "unreviewed_in_pool",
     "validated_parameters", "write_group_evidence",
 )
@@ -185,27 +184,25 @@ async def run_group(client: Any, *, dataset: EvaluationDataset, receipt: dict, r
     parameters, corpus = rp.validated_parameters(), RetrievalCorpus.load()
     require(dataset.corpus_sha256 == retrieval_corpus_identity(corpus), "评测语料快照与真实目录不一致")
     mappings, reviewed = rt.load_mappings(), dataset.reviewed_corpus_ids()
-    vectors, vector_texts, _, vector_sha = rp.load_vectors(dataset, selected, corpus, group)
     selected_ids = [receipt["example_ids"][item["query_id"]] for item in selected]
     examples = _load_examples(client, receipt["dataset_id"], rows, selected_ids)
-    metadata = experiment_metadata(run_id=run_id, group=group, purpose=purpose, dataset=dataset, parameters=parameters, collection="", index_manifest_sha256="", vector_identity_sha256=vector_sha, vector_required=group != "bm25", selected=selected, identity=identity)
+    metadata = experiment_metadata(run_id=run_id, group=group, purpose=purpose, dataset=dataset, parameters=parameters, collection="", index_manifest_sha256="", selected=selected, identity=identity)
     async with AsyncExitStack() as stack:
-        db = await stack.enter_async_context(MilvusConnection.from_env())
         rerank_client, rerank_identity, rerank_public = await rp.open_rerank_if_needed(stack, group)
         if rerank_public is not None:
             metadata["rerank_identity"] = rerank_public
-        retriever = await HybridRetriever.open(db, corpus, EmbeddingClient.from_env())
+        retriever = await FtsRetriever.open(corpus)
+        stack.push_async_callback(retriever.close)
         collection, manifest_json = retriever.validation_identity()
         manifest, index_sha = json.loads(manifest_json), support.sha256_text(manifest_json)
-        observed = rp.ObservedMilvus(db)
-        target = rp.RetrievalTarget(group=group, db=observed, collection=collection, index_manifest_sha256=index_sha, corpus=corpus, mappings=mappings, parameters=parameters, vectors=vectors, vector_texts=vector_texts, vector_identity_sha256=vector_sha, dataset_identity=rp.dataset_binding(dataset), reviewed=reviewed, rerank_client=rerank_client, rerank_identity=rerank_identity)
+        target = rp.RetrievalTarget(group=group, retriever=retriever, collection=collection, index_manifest_sha256=index_sha, corpus=corpus, mappings=mappings, parameters=parameters, dataset_identity=rp.dataset_binding(dataset), reviewed=reviewed, rerank_client=rerank_client, rerank_identity=rerank_identity)
         metadata.update(index_collection=collection, index_manifest_sha256=index_sha, index_build_id=manifest.get("build_id"), index_publisher=manifest.get("publisher"))
         results = await client.aevaluate(target.__call__, data=examples, evaluators=[make_evaluator(group, rp.dataset_binding(dataset), reviewed)], metadata=metadata, experiment_prefix=f"{run_id}-{group}-{purpose}", description=f"Fit-Agent {group} 检索实验（{purpose}）", max_concurrency=rp.MAX_CONCURRENCY, num_repetitions=rp.NUM_REPETITIONS, blocking=True, disable_evaluator_tracing=True)
         await results.wait()
         experiment_id = str(results.experiment_id)
         samples, coverage = await verify_group_until_complete(client, group=group, dataset_identity=rp.dataset_binding(dataset), reviewed=reviewed, rows=rows, selected_example_ids=selected_ids, experiment_id=experiment_id)
         verify_experiment_metadata(client, experiment_id, metadata)
-        return rp.build_group_result(group=group, purpose=purpose, experiment_id=experiment_id, experiment_name=results.experiment_name, experiment_url=results.url, coverage=coverage, concurrency=target.recorder.report(), milvus_rpc=observed.report(), parameters=parameters, collection=collection, index_manifest_sha256=index_sha, build_id=manifest.get("build_id"), vector_identity_sha256=vector_sha, experiment_kind=metadata["experiment"], samples=samples, rerank_public=rerank_public, dataset=dataset, selected=selected, corpus=corpus)
+        return rp.build_group_result(group=group, purpose=purpose, experiment_id=experiment_id, experiment_name=results.experiment_name, experiment_url=results.url, coverage=coverage, concurrency=target.recorder.report(), index_rpc=target.index_rpc.report(), parameters=parameters, collection=collection, index_manifest_sha256=index_sha, build_id=manifest.get("build_id"), experiment_kind=metadata["experiment"], samples=samples, rerank_public=rerank_public, dataset=dataset, selected=selected, corpus=corpus)
 
 async def run_experiments(args) -> None:
     require(bool(os.environ.get("LANGSMITH_API_KEY")), "缺少 LANGSMITH_API_KEY")

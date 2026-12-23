@@ -113,7 +113,7 @@ class RetrievalGroupResult:
     vector_cache_required: bool | None = None
     experiment: dict = field(default_factory=dict)
     concurrency: dict = field(default_factory=dict)
-    milvus_rpc: dict = field(default_factory=dict)
+    index_rpc: dict = field(default_factory=dict)
     latency: dict = field(default_factory=dict)
     remote_feedback: dict[str, dict] = field(default_factory=dict)
     local_scores: dict[str, dict] = field(default_factory=dict)
@@ -294,7 +294,7 @@ def _retrieval_group(
     result.vector_cache_identity_sha256 = data.get("vector_cache_identity_sha256")
     result.vector_cache_required = data.get("vector_cache_required")
     result.experiment = {k: data.get(k) for k in ("experiment_id", "experiment_name", "experiment_url")}
-    result.concurrency, result.milvus_rpc = data.get("concurrency") or {}, data.get("milvus_rpc") or {}
+    result.concurrency, result.index_rpc = data.get("concurrency") or {}, data.get("index_rpc") or {}
     max_in_flight = result.concurrency.get("max_in_flight")
     raw_samples = data.get("samples")
     raw_count = len(raw_samples) if isinstance(raw_samples, list) else 0
@@ -1089,7 +1089,7 @@ def _group_summary(result: RetrievalGroupResult) -> dict:
         "status": "blocked_unreviewed_candidates" if result.unknown_candidates else result.recomputed_status,
         **{k: getattr(result, k) for k in ("recomputed_status", "recorded_status", "error", "coverage", "metrics", "index",
                                            "vector_cache_identity_sha256", "vector_cache_required", "experiment", "concurrency",
-                                           "milvus_rpc", "latency", "unknown_candidates", "issues")},
+                                           "index_rpc", "latency", "unknown_candidates", "issues")},
     }
 
 def _source_summary(source: RetrievalSource | ScenarioSource, dataset: EvaluationDataset) -> dict:
@@ -1112,7 +1112,7 @@ def _sdk_evidence(retrieval: RetrievalSource, scenario: ScenarioSource, dataset:
     group_ev = {
         g: {
             "latency": r.latency,
-            "requests": {"target_calls": r.concurrency.get("calls"), "milvus_rpc_calls": r.milvus_rpc.get("calls")},
+            "requests": {"target_calls": r.concurrency.get("calls"), "index_rpc_calls": r.index_rpc.get("calls")},
             "concurrency": {k: r.concurrency.get(k) for k in ("calls", "max_in_flight", "overlap_pairs")},
             "experiment": r.experiment, "remote_feedback_tolerance": rm.REMOTE_SCORE_TOLERANCE,
             "max_feedback_difference": max((abs(r.remote_feedback[q][k] - v) for q, vals in r.local_scores.items()
@@ -1224,7 +1224,7 @@ def report_lines(summary: dict) -> list[str]:
         lat, req, conc = ev.get("latency") or {}, ev.get("requests") or {}, ev.get("concurrency") or {}
         lines.extend([
             f"- 检索 `{g}`：样本延迟 min/mean/max {_value(lat.get('min_seconds'))}/{_value(lat.get('mean_seconds'))}/{_value(lat.get('max_seconds'))} 秒；"
-            f"target 调用 {_value(req.get('target_calls'))}；Milvus RPC {_value(req.get('milvus_rpc_calls'))}；"
+            f"target 调用 {_value(req.get('target_calls'))}；索引调用 {_value(req.get('index_rpc_calls'))}；"
             f"并发上限 {_value(conc.get('max_in_flight'))}；重叠对 {_value(conc.get('overlap_pairs'))}。",
             f"- 检索 `{g}` 远端 feedback 容差 {_value(ev.get('remote_feedback_tolerance'))}；最大差异 {_value(ev.get('max_feedback_difference'))}。",
         ])

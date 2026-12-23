@@ -7,7 +7,6 @@ from app.application.business.retrieval_config import (
     DEFAULT_RERANK_TIMEOUT,
     MissingRerankConfig,
     RetrievalConfigError,
-    load_embedding_config,
     load_rerank_config,
 )
 from app.application.business.retrieval_rerank import (
@@ -102,17 +101,6 @@ def test_rerank_config_rejects_invalid_request_address(endpoint):
 def test_rerank_config_rejects_invalid_timeout(timeout):
     with pytest.raises(RetrievalConfigError):
         load_rerank_config({**VALID, "RERANKER_TIMEOUT": timeout})
-
-
-def test_embedding_config_loading_is_unchanged():
-    config = load_embedding_config(
-        {
-            "DASHSCOPE_API_KEY": "test-secret-value",
-            "DASHSCOPE_WORKSPACE_ID": "ws-example",
-        }
-    )
-    assert config.model == "qwen3.7-text-embedding-flash"
-    assert config.dimensions == 1024
 
 
 def test_build_request_preserves_rrf_order_and_published_text():

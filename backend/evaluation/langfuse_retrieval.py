@@ -19,11 +19,11 @@ from langfuse.api.commons.types.observation_level import ObservationLevel
 from langfuse.api.core.api_error import ApiError
 
 from app.application.business import retrieval_text as rt
-from app.application.business.retrieval_embedding import EmbeddingClient
-from app.application.business.retrieval_index import MilvusConnection, RetrievalCorpus
-from app.application.business.retrieval_search import HybridRetriever
+from app.application.business.retrieval_index import RetrievalCorpus
+from app.application.business.retrieval_search import FtsRetriever
 from evaluation import retrieval_platform as rp
 from evaluation import retrieval_support as support
+from evaluation.contracts import RETRIEVAL_METRICS as RETRIEVAL_METRICS
 from evaluation.dataset import (
     EvaluationDataset,
     load_for_evaluation,
@@ -36,8 +36,8 @@ _REEXPORTS = (
     "_labels", "comparison_report", "expected_feedback", "expected_feedback_keys", "now",
     "parity_report", "require_reviewed_candidates", "review_evidence", "stable_example_id",
     "target_query", "EXPERIMENT_METADATA_KEYS", "MAX_CONCURRENCY", "NUM_REPETITIONS", "REMOTE_SCORE_TOLERANCE",
-    "ObservedMilvus", "RetrievalTarget", "_group_failure", "_verify_metadata", "dataset_binding",
-    "feedback_scores", "load_vectors", "retrieval_input", "select_formal_queries",
+    "RetrievalTarget", "_group_failure", "_verify_metadata", "dataset_binding",
+    "feedback_scores", "retrieval_input", "select_formal_queries",
     "select_validation_queries", "unreviewed_in_pool", "validated_parameters", "write_group_evidence",
 )
 globals().update({k: getattr(rp, k) for k in _REEXPORTS})
@@ -130,9 +130,8 @@ def make_evaluator(group: str, dataset_identity: dict, reviewed: Mapping[str, Co
     return evaluator
 
 class RetrievalEngine:
-    def __init__(self, *, group: str, corpus: RetrievalCorpus, mappings: dict, parameters: dict, vectors: dict[str, list[float]], vector_texts: dict[str, str], vector_identity_sha256: str, dataset_identity: dict, reviewed: Mapping[str, Collection[str]]) -> None:
+    def __init__(self, *, group: str, corpus: RetrievalCorpus, mappings: dict, parameters: dict, dataset_identity: dict, reviewed: Mapping[str, Collection[str]]) -> None:
         self.group, self.corpus, self.mappings, self.parameters = group, corpus, mappings, parameters
-        self.vectors, self.vector_texts, self.vector_identity_sha256 = vectors, vector_texts, vector_identity_sha256
         self.dataset_identity, self.reviewed = dataset_identity, reviewed
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -141,7 +140,6 @@ class RetrievalEngine:
         self._failure: BaseException | None = None
         self._startup_failed = False
         self.target: rp.RetrievalTarget | None = None
-        self.observed: rp.ObservedMilvus | None = None
         self.collection: str | None = None
         self.index_manifest_sha256: str | None = None
         self.manifest: dict | None = None
@@ -173,13 +171,12 @@ class RetrievalEngine:
             self._terminal.set()
 
     async def _open(self, stack: AsyncExitStack) -> None:
-        db = await stack.enter_async_context(MilvusConnection.from_env())
         rerank_client, rerank_identity, self.rerank_public = await rp.open_rerank_if_needed(stack, self.group)
-        retriever = await HybridRetriever.open(db, self.corpus, EmbeddingClient.from_env())
+        retriever = await FtsRetriever.open(self.corpus)
+        stack.push_async_callback(retriever.close)
         collection, manifest_json = retriever.validation_identity()
         self.collection, self.manifest, self.index_manifest_sha256 = collection, json.loads(manifest_json), support.sha256_text(manifest_json)
-        self.observed = rp.ObservedMilvus(db)
-        self.target = rp.RetrievalTarget(group=self.group, db=self.observed, collection=collection, index_manifest_sha256=self.index_manifest_sha256, corpus=self.corpus, mappings=self.mappings, parameters=self.parameters, vectors=self.vectors, vector_texts=self.vector_texts, vector_identity_sha256=self.vector_identity_sha256, dataset_identity=self.dataset_identity, reviewed=self.reviewed, rerank_client=rerank_client, rerank_identity=rerank_identity)
+        self.target = rp.RetrievalTarget(group=self.group, retriever=retriever, collection=collection, index_manifest_sha256=self.index_manifest_sha256, corpus=self.corpus, mappings=self.mappings, parameters=self.parameters, dataset_identity=self.dataset_identity, reviewed=self.reviewed, rerank_client=rerank_client, rerank_identity=rerank_identity)
         self._loop = asyncio.get_running_loop()
 
     def execute(self, inputs: dict) -> dict:
@@ -323,11 +320,10 @@ def run_group(client: Any, *, dataset: EvaluationDataset, receipt: dict, rows: d
     parameters, corpus = rp.validated_parameters(), RetrievalCorpus.load()
     require(dataset.corpus_sha256 == retrieval_corpus_identity(corpus), "评测语料快照与真实目录不一致")
     mappings, reviewed = rt.load_mappings(), dataset.reviewed_corpus_ids()
-    vectors, vector_texts, _, vector_sha = rp.load_vectors(dataset, selected, corpus, group)
     selected_ids = [receipt["example_ids"][item["query_id"]] for item in selected]
     items = _load_items(client, receipt["dataset_name"], rows, selected_ids)
-    metadata = experiment_metadata(run_id=run_id, group=group, purpose=purpose, dataset=dataset, parameters=parameters, collection="", index_manifest_sha256="", vector_identity_sha256=vector_sha, vector_required=group != "bm25", selected=selected, identity=identity)
-    engine = RetrievalEngine(group=group, corpus=corpus, mappings=mappings, parameters=parameters, vectors=vectors, vector_texts=vector_texts, vector_identity_sha256=vector_sha, dataset_identity=rp.dataset_binding(dataset), reviewed=reviewed)
+    metadata = experiment_metadata(run_id=run_id, group=group, purpose=purpose, dataset=dataset, parameters=parameters, collection="", index_manifest_sha256="", selected=selected, identity=identity)
+    engine = RetrievalEngine(group=group, corpus=corpus, mappings=mappings, parameters=parameters, dataset_identity=rp.dataset_binding(dataset), reviewed=reviewed)
     run_started = datetime.now(UTC)
     try:
         engine.open()
@@ -342,7 +338,7 @@ def run_group(client: Any, *, dataset: EvaluationDataset, receipt: dict, rows: d
     samples, coverage = verify_group_until_complete(client, group=group, dataset_identity=rp.dataset_binding(dataset), reviewed=reviewed, rows=rows, selected_example_ids=selected_ids, experiment_id=experiment_id, from_start_time=run_started)
     concurrency = engine.target.recorder.report()
     verify_experiment_metadata(client, experiment_id, metadata, run_started)
-    return rp.build_group_result(group=group, purpose=purpose, experiment_id=experiment_id, experiment_name=results.run_name, experiment_url=results.experiment_url, coverage=coverage, concurrency=concurrency, milvus_rpc=engine.observed.report(), parameters=parameters, collection=engine.collection, index_manifest_sha256=engine.index_manifest_sha256, build_id=engine.manifest.get("build_id"), vector_identity_sha256=vector_sha, experiment_kind=metadata["experiment"], samples=samples, rerank_public=engine.rerank_public, dataset=dataset, selected=selected, corpus=corpus)
+    return rp.build_group_result(group=group, purpose=purpose, experiment_id=experiment_id, experiment_name=results.run_name, experiment_url=results.experiment_url, coverage=coverage, concurrency=concurrency, index_rpc=engine.target.index_rpc.report(), parameters=parameters, collection=engine.collection, index_manifest_sha256=engine.index_manifest_sha256, build_id=engine.manifest.get("build_id"), experiment_kind=metadata["experiment"], samples=samples, rerank_public=engine.rerank_public, dataset=dataset, selected=selected, corpus=corpus)
 
 def run_experiments(args) -> None:
     client, dataset = make_client(), load_for_evaluation(Path(args.dataset))

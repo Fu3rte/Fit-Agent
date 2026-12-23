@@ -37,7 +37,7 @@ class BusinessService:
     async def search_exercises(
         self, arguments: bm.CatalogSearchArguments, signal: Event | None = None, tool_call_id: str | None = None
     ) -> bm.ExerciseSearchResult:
-        # 先以短事务读取画像并立即释放，不持有事务等待 Embedding 或 Milvus 网络调用。
+        # 先以短事务读取画像并立即释放，不持有事务等待检索或重排网络调用。
         check_cancelled(signal)
         profile = (await self.profile.get_profile()).content
         check_cancelled(signal)

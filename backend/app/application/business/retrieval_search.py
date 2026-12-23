@@ -2,21 +2,39 @@ import asyncio
 import math
 from contextlib import suppress
 from dataclasses import dataclass, make_dataclass
+from pathlib import Path
 from threading import Event
-from typing import Literal
-
-from pymilvus import AnnSearchRequest, RRFRanker
+from typing import Any
 
 from app.ai.types import check_cancelled
+from app.application.business import retrieval_fts as rf
 from app.application.business import retrieval_index as ri
 from app.application.business import retrieval_text as rt
 from app.application.business.catalog import Catalog
-from app.application.business.retrieval_embedding import EmbeddingClient
 
-ENCODE_CANCEL_POLL_SECONDS = 0.05
-RetrievalCandidate = make_dataclass("RetrievalCandidate", [("id", str), ("score", float), ("name", str), *((f, str) for f in rt.MAPPING_FIELDS)], frozen=True)
-SearchRecall = make_dataclass("SearchRecall", [("candidates", list[RetrievalCandidate]), ("collection", str), ("manifest_json", str)], frozen=True)
-SearchExecution = make_dataclass("SearchExecution", [("candidates", list[RetrievalCandidate]), ("collection", str), ("manifest_json", str), ("rerank", object), ("rerank_identity", object)], frozen=True)
+SEARCH_CANCEL_POLL_SECONDS = 0.05
+RetrievalCandidate = make_dataclass(
+    "RetrievalCandidate",
+    [("id", str), ("score", float), ("name", str), *((f, str) for f in rt.MAPPING_FIELDS)],
+    frozen=True,
+)
+SearchRecall = make_dataclass(
+    "SearchRecall",
+    [("candidates", list[RetrievalCandidate]), ("collection", str), ("manifest_json", str)],
+    frozen=True,
+)
+SearchExecution = make_dataclass(
+    "SearchExecution",
+    [
+        ("candidates", list[RetrievalCandidate]),
+        ("collection", str),
+        ("manifest_json", str),
+        ("rerank", object),
+        ("rerank_identity", object),
+    ],
+    frozen=True,
+)
+
 
 @dataclass(frozen=True)
 class SearchConditions:
@@ -27,29 +45,60 @@ class SearchConditions:
     available_equipment: tuple[str, ...] | None = None
     excluded_ids: tuple[str, ...] = ()
 
-    def expression(self, catalog: Catalog) -> str:
-        terms = []
+    def validate(self, catalog: Catalog) -> None:
         for f in rt.MAPPING_FIELDS:
             if (v := getattr(self, f)) is not None:
                 ri.require(isinstance(v, str) and v in {getattr(i, f) for i in catalog.all()}, f"非法字段值: {f}")
-                terms.append(f"{f} == {ri.json_text(v)}")
         if self.available_equipment is not None:
-            ri.require(isinstance(self.available_equipment, (list, tuple, set, frozenset)) and all(isinstance(v, str) and v in catalog.equipment for v in self.available_equipment), "有效器械集合非法")
-            terms.append("equipment in " + ri.json_text(sorted(self.available_equipment)))
-        ri.require(isinstance(self.excluded_ids, (list, tuple, set, frozenset)) and all(isinstance(v, str) and v in catalog.exercise_ids for v in self.excluded_ids) and len(self.excluded_ids) == len(set(self.excluded_ids)), "排除 ID 非法或重复")
+            ri.require(
+                isinstance(self.available_equipment, (list, tuple, set, frozenset))
+                and all(isinstance(v, str) and v in catalog.equipment for v in self.available_equipment),
+                "有效器械集合非法",
+            )
+        ri.require(
+            isinstance(self.excluded_ids, (list, tuple, set, frozenset))
+            and all(isinstance(v, str) and v in catalog.exercise_ids for v in self.excluded_ids)
+            and len(self.excluded_ids) == len(set(self.excluded_ids)),
+            "排除 ID 非法或重复",
+        )
+
+    def sql_where(self, catalog: Catalog) -> tuple[str, list[Any]]:
+        self.validate(catalog)
+        clauses: list[str] = []
+        params: list[Any] = []
+        for f in rt.MAPPING_FIELDS:
+            if (v := getattr(self, f)) is not None:
+                clauses.append(f"a.{f} = ?")
+                params.append(v)
+        if self.available_equipment is not None:
+            ordered = sorted(self.available_equipment)
+            if not ordered:
+                return " AND 1 = 0", []
+            placeholders = ",".join("?" for _ in ordered)
+            clauses.append(f"a.equipment IN ({placeholders})")
+            params.extend(ordered)
         if self.excluded_ids:
-            terms.append("id not in " + ri.json_text(sorted(self.excluded_ids)))
-        return " and ".join(terms)
+            ordered = sorted(self.excluded_ids)
+            placeholders = ",".join("?" for _ in ordered)
+            clauses.append(f"a.id NOT IN ({placeholders})")
+            params.extend(ordered)
+        if not clauses:
+            return "", []
+        return " AND " + " AND ".join(clauses), params
 
     def matches(self, exercise) -> bool:
-        return all((v := getattr(self, f)) is None or getattr(exercise, f) == v for f in rt.MAPPING_FIELDS) and (self.available_equipment is None or exercise.equipment in self.available_equipment) and exercise.id not in self.excluded_ids
+        return (
+            all((v := getattr(self, f)) is None or getattr(exercise, f) == v for f in rt.MAPPING_FIELDS)
+            and (self.available_equipment is None or exercise.equipment in self.available_equipment)
+            and exercise.id not in self.excluded_ids
+        )
 
-def validate_parameters(query: str, rrf_k: int, limit: int, bm25_depth: int, dense_depth: int) -> str:
+
+def validate_query(query: str, limit: int) -> str:
     ri.require(isinstance(query, str) and bool(rt.normalize(query)), "查询文本不得为空")
-    ri.require(type(rrf_k) is int and 0 < rrf_k < 16384, "rrf_k 必须为 1..16383 的整数")
-    for name, value in (("limit", limit), ("bm25_depth", bm25_depth), ("dense_depth", dense_depth)):
-        ri.require(not isinstance(value, bool) and isinstance(value, int) and 0 < value <= 16384, f"{name} 必须为 1..16384 的整数")
+    ri.require(not isinstance(limit, bool) and isinstance(limit, int) and 0 < limit <= 16384, "limit 必须为 1..16384 的整数")
     return rt.normalize(query)
+
 
 async def _await_cancellable(coro, signal: Event | None, poll_seconds: float, suppress_exc: type[BaseException] = asyncio.CancelledError):
     if signal is None:
@@ -71,73 +120,69 @@ async def _await_cancellable(coro, signal: Event | None, poll_seconds: float, su
             await task
         raise
 
-async def _encode_cancellable(embedding: EmbeddingClient, text: str, signal: Event | None) -> list[float]:
-    return await _await_cancellable(embedding.encode_query(text), signal, ENCODE_CANCEL_POLL_SECONDS)
 
-async def search_vectors(
-    db: ri.MilvusConnection, collection: str, catalog: Catalog, query: str, vector: list[float],
-    *, conditions: SearchConditions = SearchConditions(), rrf_k: int = 60, bm25_depth: int = 50,
-    dense_depth: int = 50, limit: int = 10, mode: Literal["bm25", "dense", "hybrid"] = "hybrid",
-) -> list[RetrievalCandidate]:
-    query, expr, output = validate_parameters(query, rrf_k, limit, bm25_depth, dense_depth), conditions.expression(catalog), list(rt.MAPPING_FIELDS)
-    ri.require(mode in ("bm25", "dense", "hybrid"), "非法检索路径")
-    if mode == "hybrid":
-        reqs = [AnnSearchRequest(data=[query], anns_field="sparse", param={"metric_type": "BM25", "params": {}}, limit=bm25_depth, expr=expr), AnnSearchRequest(data=[vector], anns_field="dense", param={"metric_type": "COSINE", "params": {}}, limit=dense_depth, expr=expr)]
-        result = await db.call("hybrid_search", collection, reqs=reqs, ranker=RRFRanker(k=rrf_k), limit=limit, output_fields=output, consistency_level="Strong")
-    else:
-        bm25 = mode == "bm25"
-        result = await db.call("search", collection, data=[query] if bm25 else [vector], anns_field="sparse" if bm25 else "dense", search_params={"metric_type": "BM25" if bm25 else "COSINE", "params": {}}, filter=expr, limit=limit, output_fields=output, consistency_level="Strong")
-    ri.require(len(result) == 1 and len(result[0]) <= limit, "检索结果数量不符")
-    candidates, seen, prev = [], set(), math.inf
-    for hit in result[0]:
-        ex = catalog.get(eid) if isinstance(eid := hit["id"], str) else None
-        ri.require(ex is not None and eid not in seen and conditions.matches(ex), "候选目录身份错误、重复或违反硬约束")
-        ri.require(all(hit["entity"][f] == getattr(ex, f) for f in rt.MAPPING_FIELDS), "候选真实字段不符")
-        ri.require(isinstance(score := hit["distance"], (int, float)) and math.isfinite(score) and score <= prev, "候选分数或排序不符")
-        prev = score
-        seen.add(eid)
-        candidates.append(RetrievalCandidate(id=eid, score=score, name=ex.name, **{f: getattr(ex, f) for f in rt.MAPPING_FIELDS}))
-    return candidates
-
-class HybridRetriever:
-    # Caches validated (collection, manifest_json) so steady-state queries skip full readback.
-    def __init__(self, db: ri.MilvusConnection, corpus: ri.RetrievalCorpus, embedding: EmbeddingClient) -> None:
-        self.db, self.corpus, self.embedding, self._validated, self._validation_lock = db, corpus, embedding, None, asyncio.Lock()
+class FtsRetriever:
+    # Wraps local SQLite FTS5 index with corpus snapshot verification and thread-safe async search.
+    def __init__(self, corpus: ri.RetrievalCorpus, engine: rf.FtsIndexEngine, manifest_json: str, db_path: Path) -> None:
+        self.corpus = corpus
+        self._engine = engine
+        self._db_path = db_path
+        self._validated: tuple[str, str] = (rf.FTS_COLLECTION, manifest_json)
+        self._lock = asyncio.Lock()
 
     @classmethod
-    async def open(cls, db: ri.MilvusConnection, corpus: ri.RetrievalCorpus, embedding: EmbeddingClient) -> "HybridRetriever":
-        await (retriever := cls(db, corpus, embedding))._validate_published()
-        return retriever
+    async def open(cls, corpus: ri.RetrievalCorpus, db_path: Path = rf.DEFAULT_FTS_DB_PATH) -> "FtsRetriever":
+        def _init() -> tuple[rf.FtsIndexEngine, str]:
+            corpus.validate_sources()
+            manifest_json = rf.ensure_fts_database(corpus, db_path)
+            engine = rf.FtsIndexEngine(db_path, rt.load_mappings())
+            return engine, manifest_json
 
-    async def _manifest_identity(self, collection: str) -> tuple[tuple[str, str], dict]:
-        self.corpus.validate_sources()
-        expected = self.corpus.compatibility(self.embedding, await self.db.call("get_server_version"))
-        return (collection, ri.json_text(await ri.validated_manifest(self.db, collection, expected))), expected
+        engine, manifest_json = await asyncio.to_thread(_init)
+        return cls(corpus, engine, manifest_json, db_path)
 
-    async def _ensure_collection(self, collection: str) -> tuple[str, str]:
-        async with self._validation_lock:
-            identity, expected = await self._manifest_identity(collection)
-            if identity != self._validated:
-                self._validated = (collection, ri.json_text(await ri.validate_index(self.db, collection, self.corpus, expected)))
-            return self._validated
-
-    async def _validate_published(self) -> tuple[str, str]:
-        return await self._ensure_collection(await ri.published_collection(self.db))
+    async def close(self) -> None:
+        async with self._lock:
+            await asyncio.to_thread(self._engine.close)
 
     def validation_identity(self) -> tuple[str, str]:
-        ri.require(self._validated is not None, "检索实例尚未完成发布校验")
         return self._validated
 
-    async def search(self, query: str, *, conditions: SearchConditions = SearchConditions(), rrf_k: int = 60, bm25_depth: int = 50, dense_depth: int = 50, limit: int = 10, signal: Event | None = None) -> SearchRecall:
+    async def search(
+        self,
+        query: str,
+        *,
+        conditions: SearchConditions = SearchConditions(),
+        limit: int = 20,
+        signal: Event | None = None,
+    ) -> SearchRecall:
         check_cancelled(signal)
-        query = validate_parameters(query, rrf_k, limit, bm25_depth, dense_depth)
-        conditions.expression(self.corpus.catalog)
-        collection, manifest_json = await self._validate_published()
+        normalized = validate_query(query, limit)
+        where_sql, where_params = conditions.sql_where(self.corpus.catalog)
+        self.corpus.validate_sources()
+        collection, manifest_json = self._validated
         check_cancelled(signal)
-        eligible = any(conditions.matches(ex) for ex in self.corpus.catalog.all())
-        check_cancelled(signal)
-        if not eligible:
+        if not any(conditions.matches(ex) for ex in self.corpus.catalog.all()):
             return SearchRecall([], collection, manifest_json)
-        vector = await _encode_cancellable(self.embedding, query, signal)
+
+        async with self._lock:
+            raw_hits = await _await_cancellable(
+                asyncio.to_thread(self._engine.search_sync, normalized, where_sql, where_params, limit),
+                signal,
+                SEARCH_CANCEL_POLL_SECONDS,
+            )
         check_cancelled(signal)
-        return SearchRecall(await search_vectors(self.db, collection, self.corpus.catalog, query, vector, conditions=conditions, rrf_k=rrf_k, bm25_depth=bm25_depth, dense_depth=dense_depth, limit=limit), collection, manifest_json)
+
+        candidates: list[RetrievalCandidate] = []
+        seen: set[str] = set()
+        prev = math.inf
+        for eid, score in raw_hits:
+            ex = self.corpus.catalog.get(eid)
+            ri.require(ex is not None and eid not in seen and conditions.matches(ex), "候选目录身份错误、重复或违反硬约束")
+            ri.require(math.isfinite(score) and score <= prev, "候选分数或排序不符")
+            prev = score
+            seen.add(eid)
+            candidates.append(
+                RetrievalCandidate(id=eid, score=score, name=ex.name, **{f: getattr(ex, f) for f in rt.MAPPING_FIELDS})
+            )
+        return SearchRecall(candidates, collection, manifest_json)

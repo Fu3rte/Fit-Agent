@@ -6,23 +6,19 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from app.application.business import retrieval_text as rt
 from app.application.business.catalog import DEFAULT_ACTIONS_PATH, Catalog
 from app.application.business.retrieval_conditions import (
     EvaluatedConditions,
     RetrievalProfile,
     evaluate_search_conditions,
 )
-from app.application.business.retrieval_config import (
-    COMPATIBLE_MODE_PATH,
-    WORKSPACE_DOMAIN,
-)
-from app.application.business.retrieval_embedding import EmbeddingClient
+from app.application.business.retrieval_fts import DEFAULT_FTS_DB_PATH
 from app.application.business.retrieval_index import (
-    MilvusConnection,
     RetrievalCorpus,
-    json_text,
     sha256,
+)
+from app.application.business.retrieval_index import (
+    json_text as json_text,
 )
 from app.application.business.retrieval_rerank import (
     RerankClient,
@@ -40,7 +36,7 @@ from app.application.business.retrieval_response import (
     build_search_stage,
     encoded_length,
 )
-from app.application.business.retrieval_search import HybridRetriever, search_vectors
+from app.application.business.retrieval_search import FtsRetriever
 from app.domain.business.models import CatalogSearchArguments
 from evaluation.contracts import (
     ModelVisibleSearch,
@@ -240,67 +236,26 @@ def project_legacy_response(catalog: Catalog, recalled: list, evaluated: Evaluat
         "serialized_chars": chars, "budget_compliant": chars <= SEARCH_BUDGET and len(result.items) <= LEGACY_RETRIEVAL_LIMIT,
     }
 
-async def recall_query(db: MilvusConnection, collection: str, corpus: RetrievalCorpus, mappings: dict, query: dict, vector: list[float], *, group: str, rrf_k: int, bm25_depth: int, dense_depth: int) -> tuple[EvaluatedConditions, list]:
+async def recall_query(retriever: FtsRetriever, corpus: RetrievalCorpus, mappings: dict, query: dict, *, limit: int = RECALL_LIMIT) -> tuple[EvaluatedConditions, list]:
     evaluated = dataset_conditions(query, corpus.catalog, mappings)
-    recalled = await search_vectors(db, collection, corpus.catalog, query["query"], vector, conditions=evaluated.conditions, rrf_k=rrf_k, bm25_depth=bm25_depth, dense_depth=dense_depth, limit=RECALL_LIMIT, mode=group)
-    return evaluated, recalled
+    recall = await retriever.search(query["query"], conditions=evaluated.conditions, limit=limit)
+    return evaluated, recall.candidates
 
-async def execute_query(db: MilvusConnection, collection: str, corpus: RetrievalCorpus, mappings: dict, query: dict, vector: list[float], *, group: str, rrf_k: int, bm25_depth: int, dense_depth: int, threshold: float | None) -> dict:
-    evaluated, recalled = await recall_query(db, collection, corpus, mappings, query, vector, group=group, rrf_k=rrf_k, bm25_depth=bm25_depth, dense_depth=dense_depth)
-    return project_response(corpus.catalog, query["query_id"], recalled, evaluated, threshold if group == "hybrid" else None, experiment=EXPERIMENT_BASELINE)
+async def execute_query(retriever: FtsRetriever, corpus: RetrievalCorpus, mappings: dict, query: dict, *, threshold: float | None = None, limit: int = RECALL_LIMIT) -> dict:
+    evaluated, recalled = await recall_query(retriever, corpus, mappings, query, limit=limit)
+    return project_response(corpus.catalog, query["query_id"], recalled, evaluated, threshold, experiment=EXPERIMENT_BASELINE)
 
-async def execute_comparison_query(db: MilvusConnection, collection: str, corpus: RetrievalCorpus, mappings: dict, query: dict, vector: list[float], *, group: str, rrf_k: int, bm25_depth: int, dense_depth: int, threshold: float | None, rerank_client: RerankClient, rerank_identity: RerankIdentity) -> dict[str, dict]:
-    if group != "hybrid":
-        raise ValueError("重排实验只接受 hybrid 候选池")
-    evaluated, recalled = await recall_query(db, collection, corpus, mappings, query, vector, group=group, rrf_k=rrf_k, bm25_depth=bm25_depth, dense_depth=dense_depth)
+async def execute_comparison_query(retriever: FtsRetriever, corpus: RetrievalCorpus, mappings: dict, query: dict, *, threshold: float | None, rerank_client: RerankClient, rerank_identity: RerankIdentity, limit: int = RECALL_LIMIT) -> dict[str, dict]:
+    evaluated, recalled = await recall_query(retriever, corpus, mappings, query, limit=limit)
     baseline = project_response(corpus.catalog, query["query_id"], recalled, evaluated, threshold, experiment=EXPERIMENT_BASELINE)
     result = await rerank_client.rerank(build_request(query["query"], recalled[:CANDIDATE_POOL_LIMIT], corpus.records))
     reranked = project_response(corpus.catalog, query["query_id"], recalled, evaluated, threshold, rerank=result, rerank_identity=rerank_identity, experiment=EXPERIMENT_RERANK)
     if baseline["candidate_pool"] != reranked["candidate_pool"] or baseline["scores"] != reranked["scores"]:
-        raise ValueError("同池对照的候选池或 RRF 分数不一致")
+        raise ValueError("同池对照的候选池或分数不一致")
     return {EXPERIMENT_BASELINE: baseline, EXPERIMENT_RERANK: reranked}
 
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-def query_vector_identity(embedding_config, corpus: RetrievalCorpus, dataset_identity: dict | None = None) -> dict:
-    identity = {
-        "model": embedding_config.model, "dimensions": embedding_config.dimensions,
-        "encoding_rule_version": rt.ENCODING_RULE_VERSION, "normalization": "NFKC+whitespace-collapse+casefold",
-        "service_fingerprint": sha256_text("endpoint:" + embedding_config.base_url),
-        "service_class": WORKSPACE_DOMAIN + COMPATIBLE_MODE_PATH, "sources": corpus.sources,
-        "text_sha256": sha256_text(json_text(corpus.records)),
-    }
-    if dataset_identity is not None:
-        identity["dataset"] = dataset_identity
-    return identity
-
-def cache_path(identity: dict) -> Path:
-    return CACHE_ROOT / f"query-vectors-{sha256_text(json_text(identity))[:20]}.json"
-
-def read_query_cache(identity: dict, queries: list[dict]) -> tuple[dict, dict]:
-    path = cache_path(identity)
-    if not path.is_file():
-        raise EvaluationBlocked("缺少真实查询向量缓存", (str(path),))
-    document = load_document(path)
-    if document["identity"] != identity:
-        raise EvaluationBlocked("查询向量缓存身份不一致")
-    entries = {}
-    for entry in document["entries"]:
-        qid = entry["id"]
-        if qid in entries or entry["model"] != identity["model"] or entry["normalized_sha256"] != sha256_text(rt.normalize(entry["query"])):
-            raise EvaluationBlocked(f"缓存条目身份不符: {qid}")
-        vector = entry["vector"]
-        if not isinstance(vector, list) or len(vector) != identity["dimensions"] or any(type(v) not in (int, float) or not math.isfinite(v) for v in vector) or not any(vector):
-            raise EvaluationBlocked(f"缓存向量非法: {qid}")
-        entries[qid] = entry
-    selected = {}
-    for item in queries:
-        qid = item["id"]
-        if qid not in entries or entries[qid]["query"] != item["query"]:
-            raise EvaluationBlocked(f"缓存未覆盖查询或文本不符: {qid}")
-        selected[qid] = entries[qid]
-    return {qid: entry["vector"] for qid, entry in selected.items()}, selected
 
 def load_frozen() -> dict:
     return load_document(FROZEN_PATH)
@@ -309,7 +264,7 @@ def frozen_config_identity() -> dict:
     module = importlib.import_module("app.application.business.retrieval_frozen")
     return {"path": str(FROZEN_CONFIG_PATH.relative_to(BACKEND)).replace("\\", "/"), "sha256": sha256(FROZEN_CONFIG_PATH), "values": module.frozen_values()}
 
-async def open_published(db: MilvusConnection, corpus: RetrievalCorpus) -> tuple[str, dict]:
-    retriever = await HybridRetriever.open(db, corpus, EmbeddingClient.from_env())
+async def open_published(corpus: RetrievalCorpus, db_path: Path = DEFAULT_FTS_DB_PATH) -> tuple[FtsRetriever, str, dict]:
+    retriever = await FtsRetriever.open(corpus, db_path)
     collection, manifest_json = retriever.validation_identity()
-    return collection, {"collection": collection, "manifest_sha256": sha256_text(manifest_json)}
+    return retriever, collection, {"collection": collection, "manifest_sha256": sha256_text(manifest_json)}

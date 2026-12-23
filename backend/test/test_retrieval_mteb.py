@@ -431,7 +431,16 @@ def test_validate_projections_rejects_out_of_catalog():
     with pytest.raises(ValueError, match="目录外"):
         validate_projections(
             [query()],
-            {"q1": {"candidate_pool": ["9999"], "final_model_input": ["9999"]}},
+            {
+                "q1": {
+                    "candidate_pool": ["9999"],
+                    "final_model_input": ["9999"],
+                    "response": {"items": [], "has_more": False},
+                    "search_evidence": {},
+                    "scores": {"9999": 1.0},
+                    "threshold": 0.0,
+                }
+            },
             Catalog.load(),
             empty_conditions(),
             0.0,
@@ -669,7 +678,7 @@ def test_stable_row_ids_and_version_isolation(document_and_query):
     second = upload_row(upload_payload(copy.deepcopy(document), "hybrid"), qid)
     assert first["row_id"] == second["row_id"]
     document["dataset"]["content_sha256"] = "0" * 64
-    with pytest.raises(ValueError, match="内容摘要"):
+    with pytest.raises(ValueError, match="content_sha256"):
         upload_payload(document, "hybrid")
 
 
@@ -758,7 +767,7 @@ def test_save_result_serializes_blocked_group_without_metrics(evaluation_data, t
     assert summary["groups"]["hybrid"]["unknown_candidates"]
 
 
-def test_rrf_parameters_survive_report_and_upload(document_and_query, tmp_path):
+def test_frozen_parameters_survive_report_and_upload(document_and_query, tmp_path):
     from app.application.business.retrieval_frozen import frozen_values
 
     document, _, _ = document_and_query
@@ -767,16 +776,17 @@ def test_rrf_parameters_survive_report_and_upload(document_and_query, tmp_path):
     assert payload["experiment_metadata"]["parameters"] == document["parameters"]
     artifact = tmp_path / "evaluation.json"
     text = record_report(document, artifact).read_text(encoding="utf-8")
-    assert '"fusion": "rrf"' in text and '"rrf_k": 60' in text
+    assert '"retriever": "fts5_dual"' in text and '"candidate_pool_limit": 20' in text
 
 
-def test_rrf_cli_exposes_smoothing_parameter():
+def test_cli_omits_legacy_rrf_parameters():
     result = subprocess.run(
         [sys.executable, "-m", "evaluation.retrieval", "run", "--help"],
         cwd=support.BACKEND, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0
-    assert "--rrf-k" in result.stdout
+    assert "--rrf-k" not in result.stdout
+    assert "--depth" not in result.stdout
     assert "--alpha" not in result.stdout
 
 

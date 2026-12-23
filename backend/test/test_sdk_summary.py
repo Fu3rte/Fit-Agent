@@ -30,6 +30,7 @@ from evaluation.scenarios import (
     ScenarioExecution,
     _seal_execution,
     frozen_scenario_sha256,
+    load_execution,
     scenario_plan,
 )
 from evaluation.scenarios import code_identity as scenario_code_identity
@@ -219,7 +220,7 @@ def _retrieval_run(
             "samples": (samples_by_group or {}).get(group, []),
             "coverage": {"status": "incomplete", "expected_runs": len(expected_ids), "observed_runs": 0, "extra_example_ids": []},
             "concurrency": {"calls": 0, "max_in_flight": 0, "overlap_pairs": 0, "intervals": []},
-            "milvus_rpc": {"calls": 0, "max_in_flight": 0, "serialized": True},
+            "index_rpc": {"calls": 0, "max_in_flight": 0},
             "experiment_id": "fixture-experiment", "experiment_name": "fixture", "experiment_url": "https://example.invalid",
         }
         for group in groups
@@ -264,7 +265,7 @@ def _scenario_files(root: Path, scenario_id: str) -> Path:
 
 def _downgrade_to_legacy_feedback(root: Path, scenario_id: str) -> None:
     scenario_file = _scenario_files(root, scenario_id)
-    execution = ls.load_execution(scenario_file / "execution.json")
+    execution = load_execution(scenario_file / "execution.json")
     artifact = ScenarioArtifact.model_validate_json((scenario_file / "scoring.json").read_text(encoding="utf-8"))
     legacy_feedback = ls.scenario_feedback(execution, artifact, version=ls.LEGACY_FEEDBACK_VERSION)
     legacy_incomplete = ls.incomplete_items(artifact, version=ls.LEGACY_FEEDBACK_VERSION)

@@ -13,9 +13,8 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from dotenv import load_dotenv
 
-from app.application.business.retrieval_embedding import EmbeddingClient
-from app.application.business.retrieval_index import MilvusConnection, RetrievalCorpus
-from app.application.business.retrieval_search import HybridRetriever
+from app.application.business.retrieval_index import RetrievalCorpus
+from app.application.business.retrieval_search import FtsRetriever
 from app.model_config import load_model_config
 from evaluation.contracts import GENERATION_METRICS, DatasetIdentity
 from evaluation.dataset import (
@@ -336,9 +335,11 @@ def judge_config() -> JudgeConfig:
 async def preflight_index(dataset: EvaluationDataset) -> dict:
     corpus = RetrievalCorpus.load()
     _require(dataset.corpus_sha256 == retrieval_corpus_identity(corpus), "评测语料快照与真实目录不一致")
-    async with MilvusConnection.from_env() as db, EmbeddingClient.from_env() as embedding:
-        retriever = await HybridRetriever.open(db, corpus, embedding)
+    retriever = await FtsRetriever.open(corpus)
+    try:
         collection, manifest_json = retriever.validation_identity()
+    finally:
+        await retriever.close()
     manifest = json.loads(manifest_json)
     return {"collection": collection, "manifest_sha256": sha256_text(manifest_json), "build_id": manifest.get("build_id"), "publisher": manifest.get("publisher")}
 

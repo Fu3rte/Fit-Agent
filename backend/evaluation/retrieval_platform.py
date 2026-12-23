@@ -11,14 +11,13 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from app.application.business import retrieval_text as rt
-from app.application.business.retrieval_embedding import EmbeddingClient
 from app.application.business.retrieval_frozen import frozen_values
 from app.application.business.retrieval_index import (
-    MilvusConnection,
     RetrievalCorpus,
     json_text,
 )
 from app.application.business.retrieval_rerank import RerankClient, RerankIdentity
+from app.application.business.retrieval_search import FtsRetriever
 from evaluation import retrieval_support as support
 from evaluation.contracts import RETRIEVAL_METRICS, RelevanceLabel, RetrievalInput
 from evaluation.dataset import (
@@ -39,7 +38,7 @@ MAX_CONCURRENCY = 6
 NUM_REPETITIONS = 1
 REMOTE_SCORE_TOLERANCE = 5e-5
 EXPERIMENT_METADATA_KEYS = ("local_run_id", "group", "purpose", "dataset", "parameters", "code_identity", "index_collection", "index_manifest_sha256", "vector_cache_identity_sha256", "max_concurrency", "num_repetitions", "sample_scope", "experiment", "rerank_identity")
-EXPECTED_PARAMETERS = {"fusion": "rrf", "rrf_k": 60, "bm25_depth": 100, "dense_depth": 100, "threshold": 0.0, "candidate_pool_limit": 20, "final_input_limit": 5, "recall_limit": 20}
+EXPECTED_PARAMETERS = {"retriever": "fts5_dual", "threshold": 0.0, "candidate_pool_limit": 20, "final_input_limit": 5, "recall_limit": 20}
 
 @dataclass(frozen=True)
 class RetrievalAdapter:
@@ -293,67 +292,43 @@ class RpcRecorder:
     def report(self) -> dict:
         return {"calls": self.calls, "max_in_flight": self.max_in_flight}
 
-class ObservedMilvus:
-    def __init__(self, inner: MilvusConnection) -> None:
-        self.inner = inner
-        self.recorder = RpcRecorder()
-
-    async def call(self, method: str, *args, **kwargs):
-        await self.recorder.start()
-        try:
-            return await self.inner.call(method, *args, **kwargs)
-        finally:
-            await self.recorder.finish()
-
-    def report(self) -> dict:
-        return self.recorder.report() | {"serialized": True}
-
 class RetrievalTarget:
-    def __init__(self, *, group: str, db: ObservedMilvus, collection: str, index_manifest_sha256: str, corpus: RetrievalCorpus, mappings: dict, parameters: dict, vectors: dict[str, list[float]], vector_texts: dict[str, str], vector_identity_sha256: str, dataset_identity: dict, reviewed: Mapping[str, Collection[str]], rerank_client: RerankClient | None = None, rerank_identity: RerankIdentity | None = None) -> None:
-        self.group, self.db, self.collection, self.index_manifest_sha256 = group, db, collection, index_manifest_sha256
+    def __init__(self, *, group: str, retriever: FtsRetriever, collection: str, index_manifest_sha256: str, corpus: RetrievalCorpus, mappings: dict, parameters: dict, dataset_identity: dict, reviewed: Mapping[str, Collection[str]], rerank_client: RerankClient | None = None, rerank_identity: RerankIdentity | None = None) -> None:
+        self.group, self.retriever, self.collection, self.index_manifest_sha256 = group, retriever, collection, index_manifest_sha256
         self.corpus, self.mappings, self.parameters = corpus, mappings, parameters
-        self.vectors, self.vector_texts, self.vector_identity_sha256 = vectors, vector_texts, vector_identity_sha256
         self.dataset_identity, self.reviewed = dataset_identity, reviewed
         self.rerank_client, self.rerank_identity = rerank_client, rerank_identity
         self.recorder = ConcurrencyRecorder()
+        self.index_rpc = RpcRecorder()
 
     async def __call__(self, inputs: dict) -> dict:
         qid = inputs.get("query_id")
-        query = target_query(inputs, dataset_identity=self.dataset_identity, expected_vector_text=self.vector_texts.get(qid) if self.group != "bm25" else None)
+        query = target_query(inputs, dataset_identity=self.dataset_identity, expected_vector_text=None)
         started_iso, started = now(), await self.recorder.start(qid)
         baseline = None
         try:
-            vector = self.vectors[qid] if self.group != "bm25" else []
-            if self.group == RERANK_GROUP:
-                require(self.rerank_client is not None and self.rerank_identity is not None, f"重排实验缺少客户端: {qid}")
-                comparison = await support.execute_comparison_query(self.db, self.collection, self.corpus, self.mappings, query, vector, group="hybrid", rrf_k=self.parameters["rrf_k"], bm25_depth=self.parameters["bm25_depth"], dense_depth=self.parameters["dense_depth"], threshold=self.parameters["threshold"], rerank_client=self.rerank_client, rerank_identity=self.rerank_identity)
-                projection, baseline = comparison[support.EXPERIMENT_RERANK], comparison[support.EXPERIMENT_BASELINE]
-            else:
-                projection = await support.execute_query(self.db, self.collection, self.corpus, self.mappings, query, vector, group=self.group, rrf_k=self.parameters["rrf_k"], bm25_depth=self.parameters["bm25_depth"], dense_depth=self.parameters["dense_depth"], threshold=self.parameters["threshold"])
+            await self.index_rpc.start()
+            try:
+                if self.group == RERANK_GROUP:
+                    require(self.rerank_client is not None and self.rerank_identity is not None, f"重排实验缺少客户端: {qid}")
+                    comparison = await support.execute_comparison_query(self.retriever, self.corpus, self.mappings, query, threshold=self.parameters["threshold"], rerank_client=self.rerank_client, rerank_identity=self.rerank_identity)
+                    projection, baseline = comparison[support.EXPERIMENT_RERANK], comparison[support.EXPERIMENT_BASELINE]
+                else:
+                    projection = await support.execute_query(self.retriever, self.corpus, self.mappings, query, threshold=self.parameters["threshold"] if self.group in ("hybrid", RERANK_GROUP) else None)
+            finally:
+                await self.index_rpc.finish()
         finally:
             await self.recorder.finish(qid, started)
         require(not projection["hard_constraint_violations"], f"硬约束违规: {qid}")
         require(projection["budget_compliant"] is True, f"响应预算违规: {qid}")
-        payload = {**projection, "query_id": qid, "strategy": self.group, "parameters": self.parameters, "index_collection": self.collection, "index_manifest_sha256": self.index_manifest_sha256, "dataset_content_sha256": self.dataset_identity["content_sha256"], "vector_cache_identity_sha256": self.vector_identity_sha256, "start_time": started_iso, "end_time": now()}
+        payload = {**projection, "query_id": qid, "strategy": self.group, "parameters": self.parameters, "index_collection": self.collection, "index_manifest_sha256": self.index_manifest_sha256, "dataset_content_sha256": self.dataset_identity["content_sha256"], "start_time": started_iso, "end_time": now()}
         if self.group == RERANK_GROUP:
             payload["rerank"] = support.public_rerank_evidence(projection["rerank"])
             payload["baseline"] = {k: baseline[k] for k in ("candidate_pool", "final_model_input", "response", "scores")}
         payload["review"] = review_evidence(self.reviewed, qid, projection["candidate_pool"])
         return payload
 
-def load_vectors(dataset: EvaluationDataset, selected: list[dict], corpus: RetrievalCorpus, group: str) -> tuple[dict[str, list[float]], dict[str, str], dict, str]:
-    identity = support.query_vector_identity(EmbeddingClient.from_env().config, corpus, dataset.identity())
-    identity_sha256 = support.sha256_text(json_text(identity))
-    if group == "bm25":
-        return {}, {}, identity, identity_sha256
-    queries = [{"id": item["query_id"], "query": item["query"]} for item in selected]
-    try:
-        vectors, entries = support.read_query_cache(identity, queries)
-    except support.EvaluationBlocked as exc:
-        raise support.EvaluationBlocked(f"{group} 缺少可核验的查询向量缓存: {exc.reason}", exc.missing) from exc
-    return vectors, {qid: entry["query"] for qid, entry in entries.items()}, identity, identity_sha256
-
-def experiment_metadata(prefix: str, *, run_id: str, group: str, purpose: str, dataset: EvaluationDataset, parameters: dict, collection: str, index_manifest_sha256: str, vector_identity_sha256: str, vector_required: bool, selected: list[dict], identity: dict, rerank_identity: dict | None = None) -> dict:
+def experiment_metadata(prefix: str, *, run_id: str, group: str, purpose: str, dataset: EvaluationDataset, parameters: dict, collection: str, index_manifest_sha256: str, selected: list[dict], identity: dict, vector_identity_sha256: str | None = None, vector_required: bool = False, rerank_identity: dict | None = None) -> dict:
     payload = {"local_run_id": run_id, "group": group, "purpose": purpose, "dataset": dataset.identity(), "dataset_name": dataset_name(prefix, dataset), "parameters": parameters, "code_identity": identity, "index_collection": collection, "index_manifest_sha256": index_manifest_sha256, "vector_cache_identity_sha256": vector_identity_sha256, "vector_cache_required": vector_required, "max_concurrency": MAX_CONCURRENCY, "num_repetitions": NUM_REPETITIONS, "blocking": True, "experiment": support.EXPERIMENT_RERANK if group == RERANK_GROUP else support.EXPERIMENT_BASELINE, "sample_scope": {"query_ids": [item["query_id"] for item in selected], "count": len(selected), "rule": "每个用途各取第一条有答案与第一条无答案查询，按 query_id 升序" if purpose == "validation" else "批准全量 150 条查询"}, "scoring": {"engine": "mteb", "relevance": "grade>=1", "stages": {"recall@20": "candidate_pool", "hit@5": "final_model_input", "mrr@5": "final_model_input", "ndcg@5": "final_model_input", "precision@5": "final_model_input"}}}
     if rerank_identity is not None:
         payload["rerank_identity"] = rerank_identity
@@ -404,10 +379,10 @@ def _group_failure(group: str, error: Exception) -> dict:
         result["reason"], result["missing"] = error.reason, list(error.missing)
     return result
 
-def build_group_result(*, group: str, purpose: str, experiment_id: str, experiment_name: str, experiment_url: Any, coverage: dict, concurrency: dict, milvus_rpc: dict, parameters: dict, collection: str, index_manifest_sha256: str, build_id: Any, vector_identity_sha256: str, experiment_kind: str, samples: list[dict], rerank_public: dict | None, dataset: EvaluationDataset, selected: list[dict], corpus: RetrievalCorpus) -> dict:
+def build_group_result(*, group: str, purpose: str, experiment_id: str, experiment_name: str, experiment_url: Any, coverage: dict, concurrency: dict, index_rpc: dict, parameters: dict, collection: str, index_manifest_sha256: str, build_id: Any, experiment_kind: str, samples: list[dict], rerank_public: dict | None, dataset: EvaluationDataset, selected: list[dict], corpus: RetrievalCorpus, vector_identity_sha256: str | None = None) -> dict:
     require(concurrency["max_in_flight"] <= MAX_CONCURRENCY, f"在途 target 超过并发上限: {concurrency['max_in_flight']}")
     unknown = coverage.get("unknown_candidates") or {}
-    result: dict[str, Any] = {"status": "blocked_unreviewed_candidates" if unknown else coverage["status"], "purpose": purpose, "group": group, "experiment_id": experiment_id, "experiment_name": experiment_name, "experiment_url": experiment_url, "coverage": coverage, "concurrency": concurrency, "milvus_rpc": milvus_rpc, "parameters": parameters, "index_collection": collection, "index_manifest_sha256": index_manifest_sha256, "index_build_id": build_id, "vector_cache_identity_sha256": vector_identity_sha256, "vector_cache_required": group != "bm25", "experiment": experiment_kind, "samples": samples}
+    result: dict[str, Any] = {"status": "blocked_unreviewed_candidates" if unknown else coverage["status"], "purpose": purpose, "group": group, "experiment_id": experiment_id, "experiment_name": experiment_name, "experiment_url": experiment_url, "coverage": coverage, "concurrency": concurrency, "index_rpc": index_rpc, "parameters": parameters, "index_collection": collection, "index_manifest_sha256": index_manifest_sha256, "index_build_id": build_id, "vector_cache_identity_sha256": vector_identity_sha256, "vector_cache_required": False, "experiment": experiment_kind, "samples": samples}
     if rerank_public is not None:
         result["rerank_identity"] = rerank_public
     if unknown:
@@ -495,11 +470,11 @@ def run_cli(mod: Any, label: str, *, is_async: bool) -> None:
 
 __all__ = [
     "ConcurrencyRecorder", "EXPERIMENT_METADATA_KEYS", "GROUPS", "MAX_CONCURRENCY", "NUM_REPETITIONS",
-    "ObservedMilvus", "PURPOSES", "REMOTE_SCORE_TOLERANCE", "RERANK_GROUP", "RUN_GROUPS", "RetrievalAdapter",
+    "PURPOSES", "REMOTE_SCORE_TOLERANCE", "RERANK_GROUP", "RUN_GROUPS", "RetrievalAdapter",
     "RetrievalTarget", "RpcRecorder", "_group_failure", "_labels", "_verify_metadata", "build_group_result",
     "comparison_report", "coverage_summary", "dataset_binding", "dataset_marker", "dataset_name",
     "example_rows", "expected_feedback", "expected_feedback_keys", "experiment_metadata", "feedback_scores",
-    "finish_run", "init_run_document", "load_remote_items", "load_vectors", "main", "now",
+    "finish_run", "init_run_document", "load_remote_items", "main", "now",
     "open_rerank_if_needed", "parity_report", "receipt_path", "require_reviewed_candidates", "retrieval_input",
     "review_evidence", "run_cli", "sdk_code_identity", "select_formal_queries", "select_validation_queries",
     "stable_example_id", "sync_command", "sync_rows", "target_query", "unreviewed_in_pool",
