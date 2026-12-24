@@ -11,8 +11,9 @@ import uvicorn
 from openai._streaming import SSEDecoder
 from pydantic import TypeAdapter
 
-from app.agent.prompts import build_system_prompt
+from app.agent.prompts import build_system_prompt, build_system_prompt_sections
 from app.agent.usage import summarize_usage
+from app.ai.context import get_current_system_prompt
 from app.ai.messages import (
     AssistantMessage,
     SystemMessage,
@@ -356,7 +357,9 @@ def check() -> None:
             assert isinstance(history[0], SystemMessage) and isinstance(
                 history[1], UserMessage
             )
-            assert history[0].content == build_system_prompt()
+            assert history[0].content == ""
+            assert history[0].sections == build_system_prompt_sections()
+            assert get_current_system_prompt([history[0]]) == build_system_prompt()
             assert {tool.name for tool in history[0].tools_added} == {
                 "read",
                 "write",

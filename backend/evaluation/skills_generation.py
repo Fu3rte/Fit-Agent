@@ -13,7 +13,7 @@ from uuid import uuid4
 import jsonlines
 from pydantic import BaseModel, ConfigDict
 
-from app.agent.prompts import SYSTEM_PROMPT, build_system_prompt
+from app.agent.prompts import build_system_prompt_sections
 from app.agent.skills import SKILLS_ROOT, resolve_skill_path
 from app.agent.tools.files import create_file_tools
 from app.application.business.catalog import DEFAULT_ACTIONS_PATH, DEFAULT_SCHEMA_PATH
@@ -123,11 +123,12 @@ def user_input(case: SkillCase) -> dict:
 def group_prompt(group: str) -> str:
     if group not in GROUPS:
         raise ValueError("未知组")
+    sections = build_system_prompt_sections()
     if group == "A1":
-        return build_system_prompt()
-    prompt = SYSTEM_PROMPT
-    start = prompt.index("技能使用：")
-    prompt = prompt[:start] + prompt[prompt.index("执行边界：", start):]
+        return "\n\n".join(sections.values())
+    prompt = "\n\n".join(
+        value for key, value in sections.items() if key not in {"skills_usage", "skills_catalog"}
+    )
     for clause in _REMOVED_CLAUSES:
         if clause not in prompt:
             raise ValueError("生产提示发生变化，需要核对知识可用性边界")
