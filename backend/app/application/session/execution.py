@@ -21,7 +21,7 @@ from app.agent.compaction import (
 from app.agent.config import AgentLoopConfig, CompactionHooks, LoopCompactionResult
 from app.agent.governance import TOOL_EXECUTION_SECONDS
 from app.agent.message_context import business_context_to_llm
-from app.agent.permissions import create_before_tool_call
+from app.agent.permissions import create_before_tool_call, is_pure_attachment_message
 from app.agent.telemetry import TraceSpan
 from app.agent.tool import CredentialDetectedError
 from app.agent.tools.business import bind_business_tools
@@ -76,13 +76,16 @@ def execute(
     observer = state.observation_factory() if state.observation_factory is not None else CacheObserver(session_id=session_id, run_id=run.id, contains=guard.contains)
     if state.origin in {"edit", "regenerate"}:
         observer.note_event("edit" if state.origin == "edit" else "branch")
-    position, request_entry, business_day = {"id": run.request_entry_id}, {"id": run.request_entry_id}, {"value": ""}
+    position, request_entry, business_day, pure_attachment = {"id": run.request_entry_id}, {"id": run.request_entry_id}, {"value": ""}, {"value": False}
     parents, prepared, workout_prepared, plan_prepared = {}, {}, {}, {}
     events = create_events(guard, parents)
     def call(coro):
         return asyncio.run_coroutine_threadsafe(coro, loop).result()
-    def read_business_date(entry_id: str) -> str:
-        return business_date(call(queries.get_entry(session_id, entry_id)).created_at)
+    def sync_request_entry(entry_id: str) -> None:
+        # Derive business date and pure-attachment state from the unprojected entry.
+        entry = call(queries.get_entry(session_id, entry_id))
+        business_day["value"] = business_date(entry.created_at)
+        pure_attachment["value"] = isinstance(entry, SessionMessageEntry) and bool(entry.messages) and is_pure_attachment_message(entry.messages[0], entry.attachments)
     async def read_bindings() -> BusinessBindings:
         return BusinessBindings(
             profile_confirmations=await business.profile.list_confirmation_bindings(session_id),
@@ -92,7 +95,7 @@ def execute(
             workout_displays=await business.workouts.list_workout_display_bindings(session_id),
             plan_displays=await business.plans.list_plan_display_bindings(session_id),
         )
-    business_day["value"] = read_business_date(request_entry["id"])
+    sync_request_entry(request_entry["id"])
     spec, settings, budget = resolve_model_spec(model), compaction_settings(), RequestBudget()
     root.set_attributes({
         "context_window": spec.context_window,
@@ -184,14 +187,14 @@ def execute(
     async def on_steering_consumed(messages: list[Message]) -> None:
         if (last_id := call(state.coordinator.consume(run.id, messages))) is not None:
             position["id"] = request_entry["id"] = last_id
-            business_day["value"] = read_business_date(last_id)
+            sync_request_entry(last_id)
     loop_config = AgentLoopConfig(
         model=model, max_turns=64, model_spec=spec, request_budget=budget, deadline=state.control.deadline,
         run_control=state.control, tool_tracker=state.tool_tracker, tool_timeout_seconds=TOOL_EXECUTION_SECONDS,
         compaction=CompactionHooks(estimate_request=estimate_request, compact=compact, context_window=spec.context_window, reserve_tokens=settings.reserve_tokens),
         transform_context=transform_context, get_steering_messages=get_steering, get_steering_messages_or_close=get_steering_or_close,
         project_steering=project_steering, on_steering_consumed=on_steering_consumed, save_message=save_message,
-        bind_tools=execution_registry, before_tool_call=create_before_tool_call(), on_tool_update=events.tool_update,
+        bind_tools=execution_registry, before_tool_call=create_before_tool_call(is_pure_attachment=lambda: pure_attachment["value"]), on_tool_update=events.tool_update,
         contains_credentials=guard.contains, observation=observer, trace_span=root,
     )
     messages = asyncio.run(run_agent_loop([branch[-1]], {"messages": branch[:-1], "tools": execution_registry(run.request_entry_id)}, loop_config, emit=events.emit, signal=state.cancel))
