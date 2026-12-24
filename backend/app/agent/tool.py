@@ -196,7 +196,8 @@ async def prepare_tool_call(index: int, tool_call: ToolCall, *, tools: Mapping[s
     if (declaration := declared.get(name)) is None:
         return _finalized(index, tool_call, f"工具未授权或已被移除：{name}", ts, tool=tool, error_code="tool_not_authorized", contains_credentials=contains_credentials)
     expected = tool.definition()
-    if declaration.description != expected.description or declaration.parameters != expected.parameters:
+    # Allow description drift on persisted sessions; enforce parameter schema.
+    if declaration.parameters != expected.parameters:
         raise ValueError(f"工具声明与执行注册表不一致: {name}")
     try:
         prepared = prepare_arguments(tool, tool_call)

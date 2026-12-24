@@ -69,7 +69,8 @@ async def stream_assistant_response(context: AgentContext, config: AgentLoopConf
         if (tool := context["tools"].get(decl.name)) is None:
             continue
         reg = tool.definition()
-        if decl.description != reg.description or decl.parameters != reg.parameters:
+        # Only validate schema; prose edits keep persisted sessions runnable.
+        if decl.parameters != reg.parameters:
             raise ValueError(f"工具声明与执行注册表不一致: {decl.name}")
     T.check_cancelled(signal)
     spec = config.model_spec or resolve_model_spec(config.model)
