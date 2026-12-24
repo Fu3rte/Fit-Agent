@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -43,13 +44,108 @@ _ENGLISH_ABBREV_EXPANSIONS: dict[str, tuple[str, ...]] = {
     "kb": ("kettlebell",),
     "bw": ("body weight",),
 }
-_NEGATED_EQUIPMENT_PATTERNS = (
-    "没有器械",
-    "无器械",
-    "不用器械",
-    "不需要器械",
-    "不借助器械",
+NEGATION_PREFIXES = (
+    "不需要",
+    "不借助",
+    "不要",
+    "不用",
+    "别用",
+    "没有",
+    "没带",
+    "排除",
+    "去掉",
+    "不带",
+    "无",
+    "没",
 )
+_GENERIC_EQUIPMENT_TERMS = ("器械", "器材")
+_NEGATED_EQUIPMENT_PATTERNS = tuple(
+    f"{prefix}{term}" for prefix in NEGATION_PREFIXES for term in _GENERIC_EQUIPMENT_TERMS
+)
+_NEGATION_FILLER = r"(?:使用|任何|什么|别的|其他|用|带|掉)?"
+_NEGATION_CONJ = r"\s*[、和或与及/]\s*"
+_COMPILED_NEGATION_CACHE: dict[
+    tuple[tuple[str, tuple[str, ...]], ...],
+    tuple[re.Pattern[str], re.Pattern[str], dict[str, set[str]]],
+] = {}
+
+
+@dataclass(frozen=True)
+class NegatedEquipmentResult:
+    cleaned_text: str
+    excluded_equipment: frozenset[str]
+    no_equipment: bool
+
+
+def _build_negation_index(
+    mappings: dict[str, Any],
+) -> tuple[re.Pattern[str], re.Pattern[str], dict[str, set[str]]]:
+    term_map: dict[str, set[str]] = {}
+    for canonical, meta in mappings.get("fields", {}).get("equipment", {}).items():
+        c_norm = rt.normalize(canonical)
+        if len(c_norm) >= 2:
+            term_map.setdefault(c_norm, set()).add(canonical)
+        zh_norm = rt.normalize(meta.get("zh", ""))
+        if len(zh_norm) >= 2:
+            term_map.setdefault(zh_norm, set()).add(canonical)
+        for raw_term in meta.get("terms", ()):
+            t_norm = rt.normalize(raw_term)
+            # Skip generic/single-char tokens (e.g. "绳" in "无绳跳绳", "无器械" which means bodyweight-only).
+            if len(t_norm) < 2 or t_norm in _GENERIC_EQUIPMENT_TERMS or t_norm == "无器械":
+                continue
+            term_map.setdefault(t_norm, set()).add(canonical)
+    cache_key = tuple(sorted((k, tuple(sorted(v))) for k, v in term_map.items()))
+    if (cached := _COMPILED_NEGATION_CACHE.get(cache_key)) is not None:
+        return cached
+    # Longest-first alternation ensures "固定器械" / "辅助器械" / "曲杆杠铃" beat "器械" / "杠铃".
+    all_terms = sorted({*term_map, *_GENERIC_EQUIPMENT_TERMS}, key=len, reverse=True)
+    term_alts = "|".join(
+        rf"{re.escape(t)}(?![a-z0-9])" if t.isascii() else re.escape(t)
+        for t in all_terms
+    )
+    prefix_alts = "|".join(
+        rf"(?<!有){re.escape(p)}" if p.startswith("没") else re.escape(p)
+        for p in NEGATION_PREFIXES
+    )
+    pattern = re.compile(rf"(?:{prefix_alts}){_NEGATION_FILLER}(?:{term_alts})(?:{_NEGATION_CONJ}(?:{term_alts}))*")
+    term_pattern = re.compile(term_alts)
+    compiled = (pattern, term_pattern, term_map)
+    _COMPILED_NEGATION_CACHE[cache_key] = compiled
+    return compiled
+
+
+def parse_negated_equipment(
+    text: str,
+    mappings: dict[str, Any],
+    *,
+    compiled: tuple[re.Pattern[str], re.Pattern[str], dict[str, set[str]]] | None = None,
+) -> NegatedEquipmentResult:
+    norm = rt.normalize(text)
+    if not norm:
+        return NegatedEquipmentResult("", frozenset(), False)
+    pattern, term_pattern, term_map = compiled if compiled is not None else _build_negation_index(mappings)
+    excluded: set[str] = set()
+    no_equipment = False
+    spans: list[tuple[int, int]] = []
+    for match in pattern.finditer(norm):
+        spans.append(match.span())
+        for tmatch in term_pattern.finditer(match.group(0)):
+            term = tmatch.group(0)
+            if term in _GENERIC_EQUIPMENT_TERMS:
+                no_equipment = True
+            else:
+                excluded.update(term_map.get(term, ()))
+    if not spans:
+        return NegatedEquipmentResult(norm, frozenset(), False)
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(norm[cursor:start])
+        parts.append(" ")
+        cursor = end
+    parts.append(norm[cursor:])
+    cleaned = re.sub(r"\s+", " ", "".join(parts)).strip()
+    return NegatedEquipmentResult(cleaned, frozenset(excluded), no_equipment)
 
 
 def _fts_quote(token: str) -> str:
@@ -324,6 +420,8 @@ class FtsIndexEngine:
         self.db_path = db_path
         self._conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._mappings = mappings
+        self._negation_index = _build_negation_index(mappings)
         self._term_expansions, _ = build_synonym_maps(mappings)
         self._exact_meta: dict[str, tuple[str, str, tuple[str, ...], int]] = {}
         rows = self._conn.execute(
@@ -346,11 +444,14 @@ class FtsIndexEngine:
         relaxed: list[str] = []
         unigrams: list[str] = []
 
-        # Strip negated-equipment phrases before synonym expansion to avoid false equipment triggers.
-        syn_probe_text = q_norm
+        # Strip negated-equipment phrases before tokenization and synonym expansion to avoid false triggers.
+        negated = parse_negated_equipment(q_norm, self._mappings, compiled=self._negation_index)
+        syn_probe_text = negated.cleaned_text
         for pat in _NEGATED_EQUIPMENT_PATTERNS:
             syn_probe_text = syn_probe_text.replace(pat, " ")
         syn_probe_segments = _split_segments(syn_probe_text)
+        if negated.excluded_equipment or negated.no_equipment:
+            segments = syn_probe_segments or segments
 
         for seg in segments:
             if _RE_CJK.fullmatch(seg):
@@ -487,11 +588,13 @@ class FtsIndexEngine:
         limit: int,
     ) -> list[tuple[str, float]]:
         q_norm = rt.normalize(query)
-        segments = _split_segments(q_norm)
+        negated = parse_negated_equipment(q_norm, self._mappings, compiled=self._negation_index)
+        effective_norm = negated.cleaned_text if _split_segments(negated.cleaned_text) else q_norm
+        segments = _split_segments(effective_norm)
         if not segments:
             return []
 
-        strict_toks, relaxed_toks, unigrams = self._expand_query_tokens(q_norm, segments)
+        strict_toks, relaxed_toks, unigrams = self._expand_query_tokens(effective_norm, segments)
         fetch_limit = max(limit * 3, 60)
         merged: dict[str, float] = {}
 
@@ -520,20 +623,20 @@ class FtsIndexEngine:
                 upsert(row["id"], -float(row["bm25_score"]))
 
         # 3) Trigram substring match for >= 3-char segments
-        tri_terms = list(dict.fromkeys([s for s in (q_norm, *segments) if len(s) >= 3]))
+        tri_terms = list(dict.fromkeys([s for s in (effective_norm, *segments) if len(s) >= 3]))
         if tri_terms and len(merged) < limit:
             tri_expr = " OR ".join(_fts_quote(t) for t in tri_terms)
             for row in self._run_tri_query(tri_expr, where_sql, where_params, fetch_limit):
                 upsert(row["id"], 10.0 + (-float(row["bm25_score"])))
         elif tri_terms:
-            tri_expr = _fts_quote(q_norm) if len(q_norm) >= 3 else " OR ".join(_fts_quote(t) for t in tri_terms)
+            tri_expr = _fts_quote(effective_norm) if len(effective_norm) >= 3 else " OR ".join(_fts_quote(t) for t in tri_terms)
             for row in self._run_tri_query(tri_expr, where_sql, where_params, limit):
                 if row["id"] not in merged:
                     upsert(row["id"], 10.0 + (-float(row["bm25_score"])))
 
         # 4) LIKE fallback for 1-2 char queries or sparse results
-        if len(q_norm) <= 2 or len(merged) < limit:
-            for row in self._run_like_query(q_norm, where_sql, where_params, fetch_limit):
+        if len(effective_norm) <= 2 or len(merged) < limit:
+            for row in self._run_like_query(effective_norm, where_sql, where_params, fetch_limit):
                 upsert(row["id"], float(row["like_score"]))
 
         # 5) Unigram OR fallback when nothing matched
@@ -543,7 +646,7 @@ class FtsIndexEngine:
                 upsert(row["id"], -float(row["bm25_score"]) * 0.1)
 
         scored = [
-            (aid, round(score + self._boost_for_id(aid, q_norm), 4))
+            (aid, round(score + self._boost_for_id(aid, effective_norm), 4))
             for aid, score in merged.items()
         ]
         scored.sort(key=lambda item: (-item[1], item[0]))

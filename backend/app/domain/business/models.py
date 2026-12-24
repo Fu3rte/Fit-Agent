@@ -420,9 +420,10 @@ class CatalogSearchArguments(BusinessModel):
     task_environment: str | None = None
     available_equipment: list[str] | None = None
     unavailable_equipment: list[str] | None = None
+    excluded_equipment: list[str] | None = None
     excluded_ids: list[str] | None = None
     _validate_text = field_validator("name", "equipment", "body_part", "target", "muscle_group", "task_environment")(_nonblank_text)
-    _validate_lists = field_validator("available_equipment", "unavailable_equipment", "excluded_ids")(_unique_nonblank)
+    _validate_lists = field_validator("available_equipment", "unavailable_equipment", "excluded_equipment", "excluded_ids")(_unique_nonblank)
 class ExerciseDetailsArguments(BusinessModel):
     ids: list[str] = Field(min_length=1, max_length=5)
     _validate_ids = field_validator("ids")(_unique_nonblank)
