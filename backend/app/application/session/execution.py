@@ -21,7 +21,11 @@ from app.agent.compaction import (
 from app.agent.config import AgentLoopConfig, CompactionHooks, LoopCompactionResult
 from app.agent.governance import TOOL_EXECUTION_SECONDS
 from app.agent.message_context import business_context_to_llm
-from app.agent.permissions import create_before_tool_call, is_pure_attachment_message
+from app.agent.permissions import (
+    create_before_tool_call,
+    has_nonempty_user_text,
+    is_pure_attachment_message,
+)
 from app.agent.telemetry import TraceSpan
 from app.agent.tool import CredentialDetectedError
 from app.agent.tools.business import bind_business_tools
@@ -186,7 +190,9 @@ def execute(
         return [project_user_message(m, g) for m, g in zip(messages, call(state.coordinator.attachments_for(run.id, messages)))]
     async def on_steering_consumed(messages: list[Message]) -> None:
         if (last_id := call(state.coordinator.consume(run.id, messages))) is not None:
-            position["id"] = request_entry["id"] = last_id
+            position["id"] = last_id
+            if any(has_nonempty_user_text(m) for m in messages):
+                request_entry["id"] = last_id
             sync_request_entry(last_id)
     loop_config = AgentLoopConfig(
         model=model, max_turns=64, model_spec=spec, request_budget=budget, deadline=state.control.deadline,
@@ -199,4 +205,7 @@ def execute(
     )
     messages = asyncio.run(run_agent_loop([branch[-1]], {"messages": branch[:-1], "tools": execution_registry(run.request_entry_id)}, loop_config, emit=events.emit, signal=state.cancel))
     check_cancelled(state.cancel)
-    return next(m for m in reversed(messages) if isinstance(m, AssistantMessage) and m.stop_reason == "stop").stop_reason
+    last_stop = next((m for m in reversed(messages) if isinstance(m, AssistantMessage) and m.stop_reason == "stop"), None)
+    if last_stop is None:
+        raise RuntimeError("Agent 循环结束但未返回 stop 状态的最终回复")
+    return last_stop.stop_reason

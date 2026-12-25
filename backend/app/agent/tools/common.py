@@ -94,12 +94,19 @@ def declarations(specs: Sequence[ToolSpec]) -> list[T.ToolDeclaration]:
 def freeze_context(context: BusinessContext) -> FrozenBusinessContext:
     return FrozenBusinessContext.model_validate(context.model_dump())
 
-def none_to_null(*fields: str) -> Callable[[JsonObject], JsonObject]:
+_NULL_LITERALS = frozenset({"none", "null", ""})
+
+# Only coercing declared nullable non-free-text fields; returns a new dict and never mutates the input.
+def normalize_null_literals(*fields: str) -> Callable[[JsonObject], JsonObject]:
     def prepare(args: JsonObject) -> JsonObject:
+        normalized = dict(args)
         for field in fields:
-            if args.get(field) == "None":
-                args[field] = None
-        return args
+            if field not in normalized:
+                continue
+            value = normalized[field]
+            if isinstance(value, str) and value.strip().lower() in _NULL_LITERALS:
+                normalized[field] = None
+        return normalized
     return prepare
 
 def json_text(payload: object) -> str:

@@ -54,3 +54,4 @@ class AgentLoopConfig:
     contains_credentials: T.CredentialCheck | None = None
     observation: CacheObserver | None = None
     trace_span: TraceSpan | None = None
+    max_consecutive_tool_errors: int | None = 3

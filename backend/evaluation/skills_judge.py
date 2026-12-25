@@ -29,7 +29,10 @@ def render(template: str, row: dict) -> str:
     values = {k: json.dumps(u[f], ensure_ascii=False) for k, f in (
         ("input", "inputs"), ("output", "outputs"), ("referenceOutput", "reference_outputs")
     )}
-    return KEY_RE.sub(lambda m: values.get(m.group(1), m.group(0)), template)
+    unknown = sorted(set(KEY_RE.findall(template)) - values.keys())
+    if unknown:
+        raise ValueError(f"裁判模板包含未知占位符: {', '.join(unknown)}")
+    return KEY_RE.sub(lambda m: values[m.group(1)], template)
 
 
 def ask(openai_client, key: str, row: dict):

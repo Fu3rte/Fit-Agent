@@ -17,7 +17,7 @@ class GetProfileArguments(BusinessModel):
 
 _SPECS = (
     C.ToolSpec("get_profile", GET_PROFILE_DESCRIPTION, GetProfileArguments),
-    C.ToolSpec("prepare_profile_update", PREPARE_PROFILE_UPDATE_DESCRIPTION, ProfileProposalArguments, execution_mode="sequential", prepare_arguments=C.none_to_null("base_profile_version")),
+    C.ToolSpec("prepare_profile_update", PREPARE_PROFILE_UPDATE_DESCRIPTION, ProfileProposalArguments, execution_mode="sequential", prepare_arguments=C.normalize_null_literals("base_profile_version")),
     C.ToolSpec("get_profile_update_status", GET_PROFILE_UPDATE_STATUS_DESCRIPTION, ProfileStatusArguments),
 )
 

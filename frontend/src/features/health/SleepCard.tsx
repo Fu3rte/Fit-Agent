@@ -371,7 +371,9 @@ export default function SleepCard() {
                 </div>
               </div>
 
-              <div className="h-[260px] w-full">
+              <div
+                className="h-[260px] w-full [&_.recharts-surface]:outline-none [&_.recharts-surface_g]:outline-none"
+              >
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={chartData}

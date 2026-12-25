@@ -8,7 +8,13 @@ from app.agent.compaction import (
     estimate_projected_context_tokens,
     estimate_tokens,
 )
-from app.agent.prompts import SYSTEM_PROMPT, build_system_prompt, format_skills_prompt
+from app.agent.prompts import (
+    SYSTEM_PROMPT,
+    SYSTEM_PROMPT_SECTIONS,
+    build_system_prompt,
+    build_system_prompt_sections,
+    format_skills_prompt,
+)
 from app.agent.skills import SKILLS_ROOT, SkillMetadata, load_skills
 from app.agent.tool import run_tool_call
 from app.agent.tools.files import create_file_tools
@@ -28,7 +34,7 @@ from app.infrastructure.persistence.sqlite.database import open_database
 from app.infrastructure.persistence.sqlite.repository import SqliteSessionRepository
 from test.regression_support import run_tool, temporary_root, text
 
-EXPECTED_SKILLS = {"training-theory"}
+EXPECTED_SKILLS = {"mi-health-recovery", "training-theory"}
 KNOWLEDGE_ENTRY = "skills/training-theory/SKILL.md"
 DELETED_SKILL_PATHS = (
     "workout-planning/SKILL.md",
@@ -136,8 +142,8 @@ def test_metadata_special_characters_are_escaped():
 def test_prompt_contains_usage_and_scope_rules():
     prompt = build_system_prompt()
     for phrase in (
-        "训练专业知识只有一个入口 skills/training-theory/SKILL.md",
-        "系统提示只注入它的名称、描述与入口路径",
+        "任务匹配某技能的 description 时，先用 read 读取对应的 SKILL.md",
+        "系统提示只注入可用技能的名称、描述与入口路径（见 skills_catalog）",
         "按其主题索引选择当前任务需要的文件",
         "只读取当前任务涉及的主题",
         "不要求每次读取全部 references",
@@ -164,6 +170,26 @@ def test_prompt_contains_usage_and_scope_rules():
         "用户已提供实际完成情况并要求核对时",
     ):
         assert phrase in prompt, phrase
+
+
+def test_skills_usage_routes_via_catalog_without_single_entry_claim():
+    usage = SYSTEM_PROMPT_SECTIONS["skills_usage"]
+    assert "只有一个入口" not in SYSTEM_PROMPT
+    assert "skills_catalog" in usage
+    assert "先用 read 读取对应的 SKILL.md" in usage
+    sections = build_system_prompt_sections()
+    for skill in load_skills():
+        assert skill.path in sections["skills_catalog"]
+
+
+def test_health_sleep_prompt_delegates_field_details_to_skill():
+    health_sleep = SYSTEM_PROMPT_SECTIONS["health_sleep"]
+    for phrase in ("get_sleep_summary", "refresh=true", "mi-health-recovery", "SKILL.md"):
+        assert phrase in health_sleep
+    for moved_detail in ("无需手动加 8 小时", "nights_with_stages", "available_metrics"):
+        assert moved_detail not in health_sleep
+    assert "skills/" not in health_sleep
+    assert build_system_prompt() == "\n\n".join(build_system_prompt_sections().values())
 
 
 def test_prompt_drops_deleted_skill_paths_and_knowledge_bans():

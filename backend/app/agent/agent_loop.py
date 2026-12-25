@@ -1,3 +1,4 @@
+import json
 from asyncio import CancelledError as TaskCancelledError
 from collections.abc import Awaitable, Callable
 from concurrent.futures import CancelledError
@@ -210,6 +211,9 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
         T.check_cancelled(signal)
         pending = await config.get_steering_messages() if config.get_steering_messages is not None else []
         has_more, recovery_used, skip_threshold, recovery_resend = True, False, False, False
+        last_error_fingerprint: tuple[str, str] | None = None
+        consecutive_errors = 0
+        error_threshold = config.max_consecutive_tool_errors
         while has_more or pending:
             T.check_cancelled(signal)
             if model_calls >= config.max_turns:
@@ -270,6 +274,8 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
                 batch_tools = config.bind_tools(message_id) if config.bind_tools is not None else context["tools"]
                 batch = await run_tool_batch(tool_calls, tools=batch_tools, declared=active, before_tool_call=config.before_tool_call, after_tool_call=config.after_tool_call, signal=signal, execution_mode=config.tool_execution, on_tool_start=emit_tool_start, on_tool_finalized=emit_tool_finalized, on_tool_update=config.on_tool_update, contains_credentials=config.contains_credentials, telemetry_span=turn_span, deadline=config.deadline, run_control=config.run_control, tracker=config.tool_tracker, timeout=config.tool_timeout_seconds)
                 tool_timing = batch
+                calls_by_id = {c.id: c for c in tool_calls}
+                breaker_failure: RuntimeError | None = None
                 for tr in batch.messages:
                     context["messages"].append(tr)
                     messages.append(tr)
@@ -277,8 +283,20 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
                     if config.save_message is not None:
                         await config.save_message(tool_node_id, tr)
                     await emit({"type": "tool_result", "message_id": tool_node_id, "tool_call_id": tr.tool_call_id, "content": M.text_projection(tr.content), "is_error": tr.is_error})
+                    if breaker_failure is None and error_threshold is not None and error_threshold > 0:
+                        args = calls_by_id[tr.tool_call_id].arguments if tr.tool_call_id in calls_by_id else {}
+                        fingerprint = (tr.tool_name, json.dumps(args, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str))
+                        if tr.is_error is True:
+                            consecutive_errors = consecutive_errors + 1 if fingerprint == last_error_fingerprint else 1
+                            last_error_fingerprint = fingerprint
+                            if consecutive_errors >= error_threshold:
+                                breaker_failure = RuntimeError(f"工具 {tr.tool_name} 使用相同参数连续失败 {consecutive_errors} 次，已熔断停止")
+                        else:
+                            last_error_fingerprint, consecutive_errors = None, 0
                 if config.observation is not None:
                     config.observation.note_event("tool_batch")
+                if breaker_failure is not None:
+                    raise breaker_failure
                 if batch.failure is not None:
                     raise batch.failure
                 T.check_cancelled(signal)

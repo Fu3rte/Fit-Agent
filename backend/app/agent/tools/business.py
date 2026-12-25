@@ -38,7 +38,7 @@ def bind_business_tools(
         "get_profile": profile["get_profile"],
         **bind_exercise_tools(service, call),
         **bind_date_tools(context),
-        **profile,
+        **{k: v for k, v in profile.items() if k != "get_profile"},
         **bind_pending_proposal_tools(service.proposals, context, call),
         **bind_workout_tools(service.workouts, context, call, workout_prepared),
         **bind_plan_tools(service.plans, context, call, plan_registry),

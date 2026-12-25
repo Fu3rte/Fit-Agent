@@ -290,7 +290,7 @@ class PlanImportArguments(BusinessModel):
     base_plan_id: _OptUuid
     payload: PlanContent
 class PlanAdjustmentArguments(PlanImportArguments):
-    pass
+    base_profile_version: _PosInt
 class PlanImportProposal(PlanImportArguments):
     proposal_id: _Uuid
     preparation_kind: Literal["import"]

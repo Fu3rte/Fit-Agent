@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from typing import get_args
 from uuid import uuid4
 
 import pytest
@@ -17,10 +18,17 @@ from app.agent.skills import (
 )
 from app.agent.tool import run_tool_call
 from app.agent.tools.files import create_file_tools
+from app.agent.tools.health import SleepSummaryArguments
 from app.ai.messages import ToolCall
+from app.application.health.models import (
+    SleepDailySummary,
+    SleepMeta,
+    SleepPeriodStats,
+    SleepSummaryResponse,
+)
 from test.regression_support import TEST_SESSION, run_tool, temporary_root, text
 
-EXPECTED_SKILLS = {"training-theory"}
+EXPECTED_SKILLS = {"mi-health-recovery", "training-theory"}
 KNOWLEDGE_ENTRY = "skills/training-theory/SKILL.md"
 DELETED_SKILL_DIRECTORIES = (
     "exercise-guidance",
@@ -134,10 +142,37 @@ def knowledge_files() -> list[Path]:
     return sorted(SKILLS_ROOT.joinpath("training-theory").rglob("*.md"))
 
 
-def test_knowledge_base_has_single_entry_directory():
+def test_knowledge_base_directories_match_expected_skills():
     directories = {path.name for path in SKILLS_ROOT.iterdir() if path.is_dir()}
     assert directories == EXPECTED_SKILLS
-    assert [skill.name for skill in load_skills()] == ["training-theory"]
+    assert [skill.name for skill in load_skills()] == sorted(EXPECTED_SKILLS)
+
+
+def test_mi_health_recovery_skill_covers_sleep_contract_fields():
+    doc = (SKILLS_ROOT / "mi-health-recovery" / "SKILL.md").read_text(encoding="utf-8")
+    for model in (
+        SleepSummaryResponse,
+        SleepMeta,
+        SleepPeriodStats,
+        SleepDailySummary,
+        SleepSummaryArguments,
+    ):
+        for field in model.model_fields:
+            assert f"`{field}`" in doc, (model.__name__, field)
+    for status in get_args(SleepSummaryResponse.model_fields["status"].annotation):
+        assert f"`{status}`" in doc
+    assert "refresh=true" in doc
+    for metric in (
+        "asleep_minutes",
+        "awake_minutes",
+        "sleep_efficiency",
+        "bedtime_wake_time",
+        "sleep_stages",
+        "sleep_score",
+        "hrv",
+        "sleep_heart_rate",
+    ):
+        assert f"`{metric}`" in doc
 
 
 def test_knowledge_base_relative_links_resolve_inside_root():
