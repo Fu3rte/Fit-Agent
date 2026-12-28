@@ -141,6 +141,11 @@ class RequestContext(Model):
     timezone: Literal["Asia/Shanghai"]
     business_date: BusinessDate
     request_entry_id: OperationId
+    # Default False keeps legacy persisted BusinessContextEntry rows deserializable.
+    is_pure_attachment: bool = False
+    has_pending_proposal: bool = False
+    has_profile: bool = False
+    has_active_plan: bool = False
 class PendingProposalReference(ProposalKey):
     status: Literal["pending", "processing"]
     request_entry_id: OperationId

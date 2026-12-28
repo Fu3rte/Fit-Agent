@@ -108,11 +108,23 @@ def execute(
     def execution_registry(source_entry_id: str) -> dict:
         ctx = BusinessContext(timezone=BUSINESS_TIMEZONE, business_date=business_day["value"], session_id=session_id, run_id=run.id, request_entry_id=request_entry["id"], source_entry_id=source_entry_id)
         return {**tools, **bind_business_tools(business, ctx, call, prepared, workout_prepared, plan_prepared)}
+    async def build_request_context(proposals: dict) -> RequestContext:
+        has_profile = (await business.profile.get_profile()).version is not None
+        has_active_plan = (await business.plans.get_current_plan()).id is not None
+        return RequestContext(
+            timezone=BUSINESS_TIMEZONE,
+            business_date=business_day["value"],
+            request_entry_id=request_entry["id"],
+            is_pure_attachment=pure_attachment["value"],
+            has_pending_proposal=bool(proposals),
+            has_profile=has_profile,
+            has_active_plan=has_active_plan,
+        )
     async def read_request_state() -> tuple[list[Message], BusinessContextData | None]:
         proj = await queries.get_projection(session_id, position["id"])
         nodes = collect_message_nodes(model_visible_entries(proj.path, set(proj.context.source_entry_ids)), await read_bindings())
         proposals = collect_pending_proposals(await business.proposals.list_pending_references(session_id), {e.id for e in proj.path})
-        req = RequestContext(timezone=BUSINESS_TIMEZONE, business_date=business_day["value"], request_entry_id=request_entry["id"])
+        req = await build_request_context(proposals)
         return proj.context.messages, await next_business_context_event(path=proj.path, request=req, nodes=nodes, proposals=proposals, removal_reason=business.proposals.removed_proposal_reason)
     async def append_business_context() -> BusinessContextEntry | None:
         _, details = await read_request_state()
@@ -146,7 +158,7 @@ def execute(
         visible = set(build_effective_context([*path, entry]).source_entry_ids)
         nodes = collect_message_nodes(model_visible_entries([*path, entry], visible), await read_bindings())
         proposals = collect_pending_proposals(await business.proposals.list_pending_references(session_id), {i.id for i in path})
-        snap = BusinessContextSnapshot(mode="snapshot", request=RequestContext(timezone=BUSINESS_TIMEZONE, business_date=business_day["value"], request_entry_id=request_entry["id"]), message_nodes=list(nodes.values()), pending_proposals=list(proposals.values()))
+        snap = BusinessContextSnapshot(mode="snapshot", request=await build_request_context(proposals), message_nodes=list(nodes.values()), pending_proposals=list(proposals.values()))
         return build_business_context_entry(session_id=session_id, id=business_baseline_entry_id(entry.id), parent_id=entry.id, run_id=run.id, details=snap, created_at=time_ns() // 1_000_000)
     async def compact(compaction_id: str, signal, span) -> LoopCompactionResult:
         check_cancelled(signal)
