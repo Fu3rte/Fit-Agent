@@ -24,17 +24,8 @@ _SESSIONS_OMITTED_WARNING = (
 )
 _BUDGET_FALLBACK_WARNING = "结果已按输出预算裁剪，仅保留状态与摘要警告。"
 GET_SLEEP_SUMMARY_DESCRIPTION = (
-    "读取小米手环近期的睡眠摘要（默认近 14 天，默认仅读本地缓存且不触发云端同步；"
-    "仅在明确需要同步最新数据时传 refresh=true）。"
-    "返回本地时区字段（bedtime_local、wake_time_local、last_synced_local）、"
-    "按最长片段锚定的起止时间与分段 sessions 明细、"
-    "按 nights_with_stages 计算的深睡/浅睡/REM 均值、小睡与未分期时长、"
-    "夜间睡眠效率均值（夜间睡眠 / (夜间睡眠 + 夜间清醒)）、清醒均值、"
-    "min_asleep/max_asleep/min_awake/max_awake、short_sleep_dates、"
-    "nights_7h_plus、last_3_nights_avg_asleep_minutes、"
-    "跨午夜排序的 earliest/latest bedtime_local 与 wake_time_local、睡眠评分，"
-    "以及 available_metrics/unavailable_metrics。"
-    "模块未启用、未配对或登录过期时返回对应状态。"
+    "读取小米手环近期的睡眠摘要（默认近 14 天本地缓存，仅明确要求同步时传 refresh=true），"
+    "返回汇总统计、分期均值、作息极值、评分及可用/不可用指标清单；未启用、未配对或登录过期时返回对应状态。"
 )
 
 __all__ = [

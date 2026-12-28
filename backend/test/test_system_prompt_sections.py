@@ -1,6 +1,7 @@
 import hashlib
 import json
 
+from app.agent.budget import count_text_tokens
 from app.agent.compaction import estimate_tokens
 from app.agent.prompts import (
     SYSTEM_PROMPT,
@@ -10,6 +11,8 @@ from app.agent.prompts import (
     format_skills_prompt,
 )
 from app.agent.skills import load_skills
+from app.agent.tools.business import business_tool_declarations
+from app.agent.tools.files import create_file_tools
 from app.ai.context import (
     get_current_system_message,
     get_current_system_prompt,
@@ -157,3 +160,61 @@ async def test_agent_run_route_constructs_system_message_with_sections(monkeypat
     assert sys_msg.sections == build_system_prompt_sections()
     assert tuple(sys_msg.sections.keys()) == (*EXPECTED_SECTION_KEYS, "skills_catalog")
     assert get_current_system_prompt([sys_msg]) == build_system_prompt()
+
+
+def _all_tool_declarations():
+    file_decls = [
+        tool.definition()
+        for tool in create_file_tools("00000000-0000-4000-8000-000000000001").values()
+    ]
+    return [*business_tool_declarations(), *file_decls]
+
+
+def test_prompt_and_tool_prefix_size_budgets():
+    prompt = build_system_prompt()
+    assert len(prompt) <= 8_000
+    assert count_text_tokens(prompt) <= 4_000
+
+    biz_decls = business_tool_declarations()
+    all_decls = _all_tool_declarations()
+    assert len(all_decls) == 26
+    for decl in biz_decls:
+        assert len(decl.description) <= 260, f"{decl.name}: {len(decl.description)} chars"
+    desc_text = "\n".join(f"{d.name}: {d.description}" for d in all_decls)
+    assert sum(len(d.description) for d in all_decls) <= 3_000
+    assert count_text_tokens(desc_text) <= 1_600
+
+
+def test_no_stale_none_only_preprocessor_claims():
+    stale_phrases = (
+        "参数预处理仅将",
+        '精确字符串"None"',
+        '精确字符串 "None"',
+        "仅将两依据字段精确字符串",
+        "仅将基础两字段精确字符串",
+        "仅将base_plan_id精确字符串",
+    )
+    corpus = {"system_prompt": build_system_prompt()}
+    for decl in _all_tool_declarations():
+        corpus[f"tool:{decl.name}"] = decl.description
+    for label, text in corpus.items():
+        for phrase in stale_phrases:
+            assert phrase not in text, f"stale preprocessor claim {phrase!r} in {label}"
+
+
+def test_cross_cutting_rules_appear_canonically_once():
+    prompt = build_system_prompt()
+    sections = build_system_prompt_sections()
+    assert "聊天文字不构成保存授权" in sections["business_rules"]
+    assert prompt.count("聊天文字不构成保存授权") == 1
+    assert "纯附件仅授权读取" in sections["execution_boundary"]
+    assert prompt.count("纯附件仅授权读取") == 1
+    assert "紧急危险症状提示立即寻求急救" in sections["business_rules"]
+    assert prompt.count("紧急危险症状提示立即寻求急救") == 1
+    assert "session_id、run_id、request_entry_id、source_entry_id" in sections["business_rules"]
+    assert prompt.count("session_id、run_id、request_entry_id、source_entry_id") == 1
+    assert prompt.count("结构化确认节点不支持模型重新生成") == 3
+    for decl in _all_tool_declarations():
+        assert "聊天文字不构成保存授权" not in decl.description
+        assert "纯附件" not in decl.description
+        assert "急救" not in decl.description
