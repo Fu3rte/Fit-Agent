@@ -6,7 +6,10 @@
         "dev:backend": "cd backend && uv run --env-file .env python -m uvicorn app.interfaces.http:app --reload --host 127.0.0.1 --port 8000",
         "dev": "node scripts/dev.mjs",
         "check:timeouts": "node scripts/run-with-timeout.mjs 30 python scripts/check_command_timeouts.py",
-        "check:timeouts:all": "node scripts/run-with-timeout.mjs 60 python scripts/check_command_timeouts.py --all"
+        "check:timeouts:all": "node scripts/run-with-timeout.mjs 60 python scripts/check_command_timeouts.py --all",
+        "check:ast-grep": "node scripts/run-with-timeout.mjs 60 ast-grep scan",
+        "check:backend": "node scripts/run-with-timeout.mjs 60 backend\\.venv\\Scripts\\python.exe -m ruff check backend && node scripts/run-with-timeout.mjs 120 backend\\.venv\\Scripts\\python.exe -m pytest backend/test/test_ast_grep_rules.py backend/test/test_null_literal_normalization.py backend/test/test_system_prompt_sections.py backend/test/test_lazy_system_prompt.py backend/test/test_prompt_tool_contracts.py backend/test/test_pi11_loop_and_steering.py backend/test/test_timeout_guard.py backend/test/test_tool_declaration_compat.py backend/test/test_tool_failure_report.py backend/test/test_tool_validation_errors.py backend/test/test_routing_telemetry.py backend/test/test_skills_prompt.py backend/test/test_governance_contract.py -q",
+        "check:all": "npm run check:timeouts && npm run check:ast-grep && npm run check:backend"
     },
     "devDependencies": {
         "concurrently": "^9.2.5"

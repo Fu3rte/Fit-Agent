@@ -1,0 +1,28 @@
+id: py-require-system-message-sections
+language: python
+severity: error
+files:
+  - backend/app/**/*.py
+message: "SystemMessage 禁止使用 `content=build_system_prompt()`；请改用 `content=\"\", sections=build_system_prompt_sections()`（PI-02）。"
+rule:
+  kind: call
+  has:
+    field: function
+    regex: (^|\.)SystemMessage$
+  all:
+    - has:
+        field: arguments
+        stopBy: neighbor
+        has:
+          kind: keyword_argument
+          stopBy: neighbor
+          all:
+            - has:
+                field: name
+                regex: ^content$
+            - has:
+                field: value
+                kind: call
+                has:
+                  field: function
+                  regex: (^|\.)build_system_prompt$

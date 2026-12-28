@@ -1,0 +1,11 @@
+id: py-forbid-legacy-none-to-null
+language: python
+severity: error
+files:
+  - backend/app/**/*.py
+message: "禁止重新引入 legacy `none_to_null(...)`；请改用 `normalize_null_literals(...)`（PI-05）。"
+rule:
+  kind: call
+  has:
+    field: function
+    regex: (^|\.)none_to_null$
