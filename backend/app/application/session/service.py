@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from app.ai.messages import SystemMessage, UserMessage
@@ -78,10 +78,11 @@ class SessionService:
         if target.messages[0].role != "user":
             raise InvalidTargetEntry(msg)
         return target
-    async def accept_send(self, command: SendCommand, *, system_message: SystemMessage, credentials: Sequence[str] = (), now: int | None = None) -> OperationOutcome:
+    async def accept_send(self, command: SendCommand, *, system_message: SystemMessage | Callable[[], SystemMessage], credentials: Sequence[str] = (), now: int | None = None) -> OperationOutcome:
         req = command.request
         reject_credentials(command.model_dump(exclude_unset=True), credentials)
-        reject_credentials(system_message.model_dump(exclude_unset=True), credentials)
+        if not callable(system_message):
+            reject_credentials(system_message.model_dump(exclude_unset=True), credentials)
         async with self.attachments.attachment_transaction(command, "send", credentials) as created:
             if (resolved := await self.operations.resolve_operation(command.operation_id, command.session_id, "send", req, credentials=credentials)) is not None:
                 return resolved
@@ -92,9 +93,15 @@ class SessionService:
             attachments = await self.attachments.accept_attachments(command.session_id, req.attachments, created, ts, credentials)
             parent_id, user_ts = session.active_leaf_id, ts
             if parent_id is None:
-                sys_entry = SessionMessageEntry(session_id=command.session_id, id=new_id(), parent_id=None, run_id=None, type="message", messages=[system_message], created_at=ts)
+                # Resolve lazy factory only when persisting the session root.
+                if callable(system_message):
+                    resolved_system = system_message()
+                    reject_credentials(resolved_system.model_dump(exclude_unset=True), credentials)
+                else:
+                    resolved_system = system_message
+                sys_entry = SessionMessageEntry(session_id=command.session_id, id=new_id(), parent_id=None, run_id=None, type="message", messages=[resolved_system], created_at=ts)
                 await self._repository.insert_entry(sys_entry)
-                parent_id, user_ts = sys_entry.id, system_message.timestamp
+                parent_id, user_ts = sys_entry.id, resolved_system.timestamp
             return await self._commit_user_run(session, command, "send", parent_id, req.text, attachments, ts, user_ts)
     async def accept_edit(self, command: EditCommand, *, credentials: Sequence[str] = ()) -> OperationOutcome:
         req = command.request

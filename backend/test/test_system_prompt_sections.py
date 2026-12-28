@@ -150,7 +150,9 @@ async def test_agent_run_route_constructs_system_message_with_sections(monkeypat
     )
     result = await agent_route.run(payload, _FakeRequest())
     assert result == "ok"
-    sys_msg = captured["system_message"]
+    raw_sys_msg = captured["system_message"]
+    assert callable(raw_sys_msg)
+    sys_msg = raw_sys_msg()
     assert sys_msg.content == ""
     assert sys_msg.sections == build_system_prompt_sections()
     assert tuple(sys_msg.sections.keys()) == (*EXPECTED_SECTION_KEYS, "skills_catalog")

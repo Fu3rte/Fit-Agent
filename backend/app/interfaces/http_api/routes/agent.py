@@ -100,8 +100,10 @@ async def run(payload: RunRequest, request: Request):
     check_workout_query(request, set())
     sid, oid, req = str(payload.session_id), str(payload.operation_id), SendRequest(text=payload.request, attachments=payload.attachments)
     async def accept(svc: SessionService, tools: dict, secrets: tuple[str, ...]):
-        sys_msg = SystemMessage(role="system", content="", sections=build_system_prompt_sections(), tools_added=[t.definition() for t in tools.values()] + business_tool_declarations(), timestamp=time_ns() // 1_000_000)
-        return await svc.accept_send(SendCommand(operation_id=oid, session_id=sid, request=req), system_message=sys_msg, credentials=secrets)
+        # Build lazily so continuing sessions skip skill filesystem scans.
+        def build_system_message() -> SystemMessage:
+            return SystemMessage(role="system", content="", sections=build_system_prompt_sections(), tools_added=[t.definition() for t in tools.values()] + business_tool_declarations(), timestamp=time_ns() // 1_000_000)
+        return await svc.accept_send(SendCommand(operation_id=oid, session_id=sid, request=req), system_message=build_system_message, credentials=secrets)
     return await launch_run(request, session_id=sid, operation_id=oid, origin="send", accept=accept, operation_request=req)
 @router.post("/api/agent/edit", response_model=SendResultResponse, responses=_AGENT_STREAM_RESPONSES)
 async def edit(payload: EditPayload, request: Request):
