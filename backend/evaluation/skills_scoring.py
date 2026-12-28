@@ -54,6 +54,8 @@ EXPERIMENT_LOOKBACK = datetime(2020, 1, 1, tzinfo=UTC)
 REFERENCE_STATUS = "diagnostic_draft_reference"
 PROVIDER = "glm"
 MODEL = "glm-5.3-flash"
+JUDGE_PROVIDER_ENV = "FIT_EVAL_JUDGE_PROVIDER"
+JUDGE_MODEL_ENV = "FIT_EVAL_JUDGE_MODEL"
 INTERFACE = "OpenAI Compatible Endpoint"
 KEYS = ("skills_professional_requirements_v2", "skills_critical_errors_v2")
 # Evaluator 身份为绑定声明材料（declared），远端不可核验。
@@ -110,6 +112,21 @@ class EvaluatorBinding(Contract):
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+def resolve_judge_config(*, model: str | None = None, provider: str | None = None, environ: Mapping[str, str] | None = None) -> tuple[str, str]:
+    """Resolve judge provider/model independently from generation config via args or env."""
+    env = os.environ if environ is None else environ
+    if model is not None and (not isinstance(model, str) or not model.strip()):
+        raise ValueError("judge_model 不能为空白字符串")
+    if provider is not None and (not isinstance(provider, str) or not provider.strip()):
+        raise ValueError("judge_provider 不能为空白字符串")
+    resolved_provider = (provider if provider is not None else env.get(JUDGE_PROVIDER_ENV, "")).strip() or PROVIDER
+    resolved_model = (model if model is not None else env.get(JUDGE_MODEL_ENV, "")).strip() or MODEL
+    return resolved_provider, resolved_model
+
+def programmatic_channel_config(*, model: str | None = None, provider: str | None = None, environ: Mapping[str, str] | None = None) -> dict:
+    resolved_provider, resolved_model = resolve_judge_config(model=model, provider=provider, environ=environ)
+    return {**PROGRAMMATIC_CHANNEL, "provider": resolved_provider, "model_name": resolved_model}
 
 def check_public(value) -> None:
     require(not {str(k).lower() for k in _walk_keys(value)} & FORBIDDEN, "出站或配置包含受保护字段")
@@ -409,11 +426,13 @@ def _list_experiment_scores(client: Any, experiment_id: str) -> list:
         if not cursor:
             return scores
 
-def normalize_feedback(raw: list[dict], row: dict, trace_id: str, binding: EvaluatorBinding) -> dict:
+def normalize_feedback(raw: list[dict], row: dict, trace_id: str, binding: EvaluatorBinding, *, expected_provider: str | None = None, expected_model: str | None = None) -> dict:
     check_public(raw)
     require(all(all(isinstance(i.get(f), str) and bool(i[f].strip()) for f in ("id", "name")) for i in raw), "反馈缺少真实身份字段")
     require(len({i["id"] for i in raw}) == len(raw), "重复反馈身份")
     declared, result = PROGRAMMATIC_CHANNEL, {}
+    judge_provider = declared["provider"] if expected_provider is None else expected_provider
+    judge_model = declared["model_name"] if expected_model is None else expected_model
     for key in KEYS:
         spec = binding.evaluators[key]
         cands = [i for i in raw if i.get("name") == key]
@@ -428,7 +447,7 @@ def normalize_feedback(raw: list[dict], row: dict, trace_id: str, binding: Evalu
             channel = "web_evaluator"
         elif source == declared["score_source"]:
             meta = item.get("metadata") or {}
-            checks = (("ls_provider", declared["provider"]), ("model_name", declared["model_name"]), ("method", declared["method"]),
+            checks = (("ls_provider", judge_provider), ("model_name", judge_model), ("method", declared["method"]),
                       ("evaluator_repo_handle", declared["evaluator_repo_handles"][key]),
                       ("evaluator_repo_id", declared["evaluator_repo_ids"][key]),
                       ("evaluator_commit_hash", declared["evaluator_commit_hashes"][key]))

@@ -27,6 +27,13 @@ from app.domain.business.models import (
 
 BACKEND = Path(__file__).resolve().parents[1]
 REPO = BACKEND.parent
+SKILLS_EVAL_V1_PATH = BACKEND / "dataset" / "skills-evaluation" / "v1" / "cases.jsonl"
+SKILLS_EVAL_CASE_COUNT, SKILLS_EVAL_POSITIVE_COUNT, SKILLS_EVAL_NEGATIVE_COUNT = 30, 24, 6
+SKILLS_EVAL_REQUIRED_KEYS = frozenset({
+    "id", "type", "tags", "prompt", "context", "should_use_skill",
+    "topic_paths", "expected", "critical_errors", "allowed_variation",
+    "reference_answer_points", "reference_sources", "review",
+})
 SCHEMA_DIR = BACKEND / "dataset" / "evaluation" / "schemas"
 SCHEMA_IDS = {n: f"https://fit-agent.local/evaluation/{n}.schema.json" for n in ("defs", "manifest", "corpus", "queries", "qrels", "scenarios")}
 SCHEMA_PATHS = {n: f"backend/dataset/evaluation/schemas/{n}.schema.json" for n in SCHEMA_IDS}
@@ -657,3 +664,127 @@ def load_for_evaluation(version_dir: Path) -> EvaluationDataset:
     dataset = _load(version_dir)
     _fail_if(bool(dataset.review["issues"]), "正式评测数据未就绪: " + "；".join(dataset.review["issues"]), str(dataset.version_dir))
     return dataset
+
+@dataclass(frozen=True)
+class SkillsEvaluationCase:
+    id: str
+    type: str
+    tags: tuple[str, ...]
+    prompt: str
+    context_content: str
+    synthetic: bool
+    should_use_skill: bool
+    topic_paths: tuple[str, ...]
+    expected: tuple[str, ...]
+    critical_errors: tuple[str, ...]
+    allowed_variation: tuple[str, ...]
+    reference_answer_points: tuple[str, ...]
+    reference_sources: tuple[str, ...]
+    review_status: str
+    external_verified: bool
+    review_note: str
+
+    def model_input(self) -> dict[str, str]:
+        """Return only prompt and synthetic context so rubric fields stay isolated."""
+        return {"id": self.id, "prompt": self.prompt, "context": self.context_content}
+
+@dataclass(frozen=True)
+class SkillsEvaluationDataset:
+    path: Path
+    cases: tuple[SkillsEvaluationCase, ...]
+    skills_enabled: bool
+    content_sha256: str
+
+    @property
+    def ab_group(self) -> str:
+        return "auto_skill" if self.skills_enabled else "without_skill"
+
+    @property
+    def positive_cases(self) -> tuple[SkillsEvaluationCase, ...]:
+        return tuple(c for c in self.cases if c.should_use_skill)
+
+    @property
+    def negative_cases(self) -> tuple[SkillsEvaluationCase, ...]:
+        return tuple(c for c in self.cases if not c.should_use_skill)
+
+    def model_inputs(self) -> list[dict[str, str]]:
+        return [c.model_input() for c in self.cases]
+
+def _require_text_list(value: Any, where: str, *, min_items: int = 1, max_items: int | None = None) -> tuple[str, ...]:
+    _fail_if(not isinstance(value, list), "必须为字符串列表", where)
+    _fail_if(len(value) < min_items, f"列表项数不能少于 {min_items}", where)
+    _fail_if(max_items is not None and len(value) > max_items, f"列表项数不能超过 {max_items}", where)
+    _fail_if(not all(isinstance(item, str) and bool(item.strip()) for item in value), "列表项必须为非空字符串", where)
+    _fail_if(len(set(value)) != len(value), "列表项不能重复", where)
+    return tuple(value)
+
+def _validate_skills_case(raw: Any, where: str) -> SkillsEvaluationCase:
+    _fail_if(not isinstance(raw, dict), "样例必须为 JSON 对象", where)
+    keys = set(raw)
+    _fail_if(keys != SKILLS_EVAL_REQUIRED_KEYS, f"字段不匹配: 缺少={sorted(SKILLS_EVAL_REQUIRED_KEYS - keys)} 多余={sorted(keys - SKILLS_EVAL_REQUIRED_KEYS)}", where)
+    cid = raw["id"]
+    _fail_if(not isinstance(cid, str) or not cid.startswith("skills-v1-") or len(cid) != 13 or not cid[10:].isdigit(), "id 格式非法", f"{where}:id")
+    ctype, prompt = raw["type"], raw["prompt"]
+    _fail_if(not isinstance(ctype, str) or not ctype.strip(), "type 必须为非空字符串", f"{where}:type")
+    _fail_if(not isinstance(prompt, str) or not prompt.strip(), "prompt 必须为非空字符串", f"{where}:prompt")
+    _fail_if("training-theory" in prompt or "references/" in prompt, "prompt 不得包含 skill 或路径指令", f"{where}:prompt")
+    ctx = raw["context"]
+    _fail_if(not isinstance(ctx, dict) or set(ctx) != {"synthetic", "content"}, "context 字段不合法", f"{where}:context")
+    _fail_if(ctx["synthetic"] is not True, "context.synthetic 必须为 true", f"{where}:context.synthetic")
+    ctx_content = ctx["content"]
+    _fail_if(not isinstance(ctx_content, str) or not ctx_content.strip() or "合成" not in ctx_content, "context.content 必须明确标注合成", f"{where}:context.content")
+    should_use = raw["should_use_skill"]
+    _fail_if(not isinstance(should_use, bool), "should_use_skill 必须为布尔值", f"{where}:should_use_skill")
+    topic_paths = _require_text_list(raw["topic_paths"], f"{where}:topic_paths", min_items=0)
+    _fail_if(bool(topic_paths) != should_use, "topic_paths 非空状态必须与 should_use_skill 一致", f"{where}:topic_paths")
+    for topic in topic_paths:
+        _fail_if(not topic.startswith("backend/skills/training-theory/references/"), "topic_paths 超出知识库边界", f"{where}:topic_paths")
+        norm = PurePosixPath(topic.replace("\\", "/"))
+        _fail_if(".." in norm.parts or not (REPO / norm).is_file(), f"topic 文件不存在或越界: {topic}", f"{where}:topic_paths")
+    review = raw["review"]
+    _fail_if(not isinstance(review, dict) or set(review) != {"status", "external_verified", "note"}, "review 字段不合法", f"{where}:review")
+    _fail_if(review["status"] != "draft" or review["external_verified"] is not False, "v1 样例须保持未外部核实的 draft 状态", f"{where}:review")
+    note = review["note"]
+    _fail_if(not isinstance(note, str) or not note.strip(), "review.note 必须为非空字符串", f"{where}:review.note")
+    return SkillsEvaluationCase(
+        id=cid,
+        type=ctype,
+        tags=_require_text_list(raw["tags"], f"{where}:tags"),
+        prompt=prompt,
+        context_content=ctx_content,
+        synthetic=True,
+        should_use_skill=should_use,
+        topic_paths=topic_paths,
+        expected=_require_text_list(raw["expected"], f"{where}:expected", min_items=3, max_items=5),
+        critical_errors=_require_text_list(raw["critical_errors"], f"{where}:critical_errors"),
+        allowed_variation=_require_text_list(raw["allowed_variation"], f"{where}:allowed_variation"),
+        reference_answer_points=_require_text_list(raw["reference_answer_points"], f"{where}:reference_answer_points"),
+        reference_sources=_require_text_list(raw["reference_sources"], f"{where}:reference_sources"),
+        review_status=review["status"],
+        external_verified=False,
+        review_note=note,
+    )
+
+def load_skills_evaluation_dataset(path: Path = SKILLS_EVAL_V1_PATH, *, skills_enabled: bool = True) -> SkillsEvaluationDataset:
+    """Load the standalone skills-evaluation v1 JSONL without modifying formal rebuild-* gates."""
+    _fail_if(not isinstance(skills_enabled, bool), "skills_enabled 必须为布尔值")
+    resolved = Path(path)
+    text = _read_utf8_no_bom(resolved, str(resolved), "skills-evaluation 数据文件缺失")
+    lines = text.splitlines()
+    _fail_if(not lines, "skills-evaluation 数据文件为空", str(resolved))
+    cases: list[SkillsEvaluationCase] = []
+    for line_no, line in enumerate(lines, start=1):
+        where = f"{resolved}:{line_no}"
+        _fail_if(not line.strip(), "不允许空行", where)
+        cases.append(_validate_skills_case(_strict_json(line, where), where))
+    expected_ids = [f"skills-v1-{i:03d}" for i in range(1, SKILLS_EVAL_CASE_COUNT + 1)]
+    _fail_if([c.id for c in cases] != expected_ids, f"须为固定 {SKILLS_EVAL_CASE_COUNT} 题且 ID 顺序一致", str(resolved))
+    positives = sum(c.should_use_skill for c in cases)
+    _fail_if(positives != SKILLS_EVAL_POSITIVE_COUNT or len(cases) - positives != SKILLS_EVAL_NEGATIVE_COUNT,
+             f"正负例分布必须为 {SKILLS_EVAL_POSITIVE_COUNT}/{SKILLS_EVAL_NEGATIVE_COUNT}", str(resolved))
+    return SkillsEvaluationDataset(
+        path=resolved.resolve(),
+        cases=tuple(cases),
+        skills_enabled=skills_enabled,
+        content_sha256=_sha256_file(resolved),
+    )

@@ -1,8 +1,9 @@
 import json
 from asyncio import CancelledError as TaskCancelledError
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import CancelledError
 from contextlib import aclosing
+from pathlib import PurePosixPath
 from sys import exception
 from threading import Event
 from time import perf_counter
@@ -63,6 +64,21 @@ class ModelOutputLimitExceeded(Exception):
 
 def _status(completed: bool) -> Literal["completed", "failed", "cancelled"]:
     return "cancelled" if isinstance(exception(), (CancelledError, TaskCancelledError)) else ("completed" if completed else "failed")
+
+def extract_skill_name(tool_name: str, arguments: Mapping[str, object]) -> str | None:
+    """Return skill name when a read call targets skills/<skill_name>/SKILL.md."""
+    if tool_name != "read":
+        return None
+    raw = arguments.get("path")
+    if not isinstance(raw, str) or "\x00" in raw or ":" in raw:
+        return None
+    normalized = raw.strip().replace("\\", "/")
+    if not normalized or normalized.startswith("/"):
+        return None
+    parts = PurePosixPath(normalized).parts
+    if len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md" and parts[1] not in {"", ".", ".."}:
+        return parts[1]
+    return None
 
 async def stream_assistant_response(context: AgentContext, config: AgentLoopConfig, signal: Event | None, node_id: str, emit: AgentEventSink, stream_fn: StreamFn, parent: TraceSpan, *, recovery: bool = False) -> M.AssistantMessage:
     messages = await prepare_message_context(context["messages"], transform_context=config.transform_context, convert_to_llm=config.convert_to_llm, signal=signal)
@@ -207,6 +223,10 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
         m = finalized.message
         await emit({"type": "tool_execution_end", "tool_call_id": m.tool_call_id, "name": m.tool_name, "content": M.text_projection(m.content), "is_error": m.is_error, "duration_ms": finalized.duration_ms, "postprocess_ms": finalized.postprocess_ms})
     trace_completed, model_calls, turn_index = False, 0, 0
+    first_tool_name: str | None = None
+    skills_read: list[str] = []
+    skills_read_seen: set[str] = set()
+    tool_error_count = 0
     try:
         T.check_cancelled(signal)
         pending = await config.get_steering_messages() if config.get_steering_messages is not None else []
@@ -279,6 +299,15 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
                 for tr in batch.messages:
                     context["messages"].append(tr)
                     messages.append(tr)
+                    if first_tool_name is None:
+                        first_tool_name = tr.tool_name
+                    if tr.is_error is True:
+                        tool_error_count += 1
+                    elif tr.tool_call_id in calls_by_id:
+                        skill_name = extract_skill_name(tr.tool_name, calls_by_id[tr.tool_call_id].arguments)
+                        if skill_name is not None and skill_name not in skills_read_seen:
+                            skills_read_seen.add(skill_name)
+                            skills_read.append(skill_name)
                     tool_node_id = str(uuid4())
                     if config.save_message is not None:
                         await config.save_message(tool_node_id, tr)
@@ -323,7 +352,14 @@ async def run_loop(context: AgentContext, messages: list[M.Message], config: Age
             T.check_cancelled(signal)
         trace_completed = True
     finally:
-        run_attrs: dict[str, object] = {"model_calls": model_calls, "turn_count": turn_index}
+        run_attrs: dict[str, object] = {
+            "model_calls": model_calls,
+            "turn_count": turn_index,
+            "skills_read": skills_read,
+            "tool_error_count": tool_error_count,
+        }
+        if first_tool_name is not None:
+            run_attrs["first_tool_name"] = first_tool_name
         if config.request_budget is not None:
             run_attrs["request_budget_used"] = config.request_budget.used
             run_attrs["recovery_budget_used"] = config.request_budget.recovery_used

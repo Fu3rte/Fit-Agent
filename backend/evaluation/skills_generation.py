@@ -120,6 +120,11 @@ def load_cases(path: Path = DATASET) -> list[SkillCase]:
 def user_input(case: SkillCase) -> dict:
     return {"prompt": case.prompt, "context": case.context["content"]}
 
+def group_for_skills_toggle(skills_enabled: bool) -> str:
+    if not isinstance(skills_enabled, bool):
+        raise ValueError("skills_enabled 必须为布尔值")
+    return "A1" if skills_enabled else "A0"
+
 def group_prompt(group: str) -> str:
     if group not in GROUPS:
         raise ValueError("未知组")

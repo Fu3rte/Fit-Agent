@@ -48,6 +48,9 @@ AgentRunAttributes = _attr_model(
     model_calls=_Count | None,
     turn_count=_Count | None,
     origin=_Text | None,
+    first_tool_name=_Text | None,
+    skills_read=list[_Text] | None,
+    tool_error_count=_Count | None,
 )
 TurnAttributes = _attr_model(
     "TurnAttributes",

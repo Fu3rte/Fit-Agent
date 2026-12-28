@@ -139,6 +139,12 @@ def _server_attributes(record: SpanRecord, *, environment: str, release: str | N
             attrs["fit.source"] = "chat"
             if "first_text_ms" in src:
                 attrs["fit.first_text_ms"] = src["first_text_ms"]
+            if "first_tool_name" in src:
+                attrs["fit.first_tool_name"] = src["first_tool_name"]
+            if "tool_error_count" in src:
+                attrs["fit.tool_error_count"] = src["tool_error_count"]
+            if "skills_read" in src:
+                attrs["fit.skills_read"] = _json_dumps(src["skills_read"])
     attrs.update(_status_attributes(record)[0])
     return attrs
 

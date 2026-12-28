@@ -8,13 +8,12 @@ from evaluation.skills_scoring import (
     EVALUATORS,
     JUDGE_METHOD,
     KEYS,
-    MODEL,
     PROGRAMMATIC_CHANNEL,
-    PROVIDER,
     QUESTIONS,
     build_payload,
     judge_score_id,
     require,
+    resolve_judge_config,
     scoring_dir,
 )
 
@@ -35,13 +34,14 @@ def render(template: str, row: dict) -> str:
     return KEY_RE.sub(lambda m: values[m.group(1)], template)
 
 
-def ask(openai_client, key: str, row: dict):
+def ask(openai_client, key: str, row: dict, *, judge_model: str | None = None):
+    _, resolved_model = resolve_judge_config(model=judge_model)
     instruction = (
         f"\n\n仅返回一个严格 JSON 对象，不要输出多余文本：{{\"{key}\": \"<类别>\", \"comment\": \"<简要中文理由>\"}}。"
         f"其中 {key} 只能是 {list(CATEGORIES[key])} 之一；comment 为理由文本。"
     )
     completion = openai_client.chat.completions.create(
-        model=MODEL, messages=[{"role": "user", "content": render(QUESTIONS[key], row) + instruction}],
+        model=resolved_model, messages=[{"role": "user", "content": render(QUESTIONS[key], row) + instruction}],
         response_format={"type": "json_object"}, temperature=0,
     )
     data = json.loads(completion.choices[0].message.content)
@@ -67,14 +67,16 @@ def trace_score_keys(client, trace_id: str) -> set[str]:
             return present
 
 
-def judge_score_metadata(key: str, usage: dict) -> dict:
+def judge_score_metadata(key: str, usage: dict, *, judge_model: str | None = None, judge_provider: str | None = None) -> dict:
+    resolved_provider, resolved_model = resolve_judge_config(model=judge_model, provider=judge_provider)
     ev = EVALUATORS[key]
-    return {"ls_provider": PROVIDER, "model_name": MODEL, "evaluator_repo_handle": ev["repo_handle"],
+    return {"ls_provider": resolved_provider, "model_name": resolved_model, "evaluator_repo_handle": ev["repo_handle"],
             "evaluator_repo_id": ev["repo_id"], "evaluator_commit_hash": ev["commit_hash"],
             "method": JUDGE_METHOD, "judge_usage": usage}
 
 
-def run_judge(*, source: Path, group: str | None, limit: int, langfuse_client, openai_client) -> dict:
+def run_judge(*, source: Path, group: str | None, limit: int, langfuse_client, openai_client, judge_model: str | None = None, judge_provider: str | None = None) -> dict:
+    resolved_provider, resolved_model = resolve_judge_config(model=judge_model, provider=judge_provider)
     payload = build_payload(source)
     rows = [r for r in payload["rows"] if group is None or r["upload"]["metadata"]["group"] == group]
     receipt = json.loads((scoring_dir(source) / "experiment.json").read_text(encoding="utf-8"))
@@ -93,10 +95,10 @@ def run_judge(*, source: Path, group: str | None, limit: int, langfuse_client, o
             skipped += 1
             continue
         for key in missing:
-            cat, comment, usage = ask(openai_client, key, row)
+            cat, comment, usage = ask(openai_client, key, row, judge_model=resolved_model)
             langfuse_client.create_score(
                 trace_id=trace_id, name=key, value=cat, data_type=PROGRAMMATIC_CHANNEL["data_type"],
                 comment=comment, score_id=judge_score_id(payload["run_id"], row["row_id"], key),
-                metadata=judge_score_metadata(key, usage), timestamp=scored_at)
+                metadata=judge_score_metadata(key, usage, judge_model=resolved_model, judge_provider=resolved_provider), timestamp=scored_at)
         processed += 1
     return {"rows_in_scope": len(rows), "scored_this_run": processed, "already_complete": skipped}
