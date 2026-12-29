@@ -91,7 +91,7 @@ from evaluation.summary import (
     write_summary,
 )
 
-DATASET = load_for_evaluation(BACKEND / "dataset" / "evaluation" / "rebuild-v6")
+DATASET = load_for_evaluation(BACKEND / "dataset" / "evaluation" / "rebuild-v7")
 MODEL = type("SummaryModel", (), {"api": "openai-completions", "provider": "summary-test", "model": "evaluation-model", "id": "evaluation-model", "base_url": "https://generation.invalid/v1"})()
 TEST_ROOT = BACKEND / "temp" / "summary-tests"
 UNAVAILABLE_REASON = "纯状态检查点，没有模型生成的事实内容"
@@ -672,7 +672,7 @@ def test_upload_payload_binds_sanitized_attachment_references(formal_run):
 
 def test_upload_payload_whitelist_and_offline_check(formal_run):
     payload, summary, _ = build_upload_payload(formal_run)
-    assert summary["release"]["effective"] is True and payload["dataset_name"].startswith("fit-agent-generation-rebuild-v6-") and payload["results"]
+    assert summary["release"]["effective"] is True and payload["dataset_name"].startswith("fit-agent-generation-rebuild-v7-") and payload["results"]
     text = json.dumps(payload, ensure_ascii=False)
     for forbidden in ("judge_base_url", "judge_calls", "chain_steps", "prompt_fingerprints", "scoring_input", "base_url", "status_porcelain", "version_dir", "sessions/", ATTACHMENT_REF, "https://judge.invalid"):
         assert forbidden not in text

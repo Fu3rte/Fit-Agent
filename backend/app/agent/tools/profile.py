@@ -9,7 +9,7 @@ from app.domain.business.models import (
 )
 
 GET_PROFILE_DESCRIPTION = "读取已保存的个人画像，返回 version 与 content；未建档时均为 null。"
-PREPARE_PROFILE_UPDATE_DESCRIPTION = "创建完整六键画像（goal/experience/gender/height_cm/body_weight_kg/body_weight_measured_on）的待确认快照（不保存）。profile_id 固定为 1，base_profile_version 取 get_profile 返回值（未建档为 null）；height_cm/body_weight_kg 为有限正数，body_weight_measured_on 为 YYYY-MM-DD 或 null，gender 为 male/female 或 null。"
+PREPARE_PROFILE_UPDATE_DESCRIPTION = "创建完整五键画像（goal/experience/gender/height_cm/body_weight_kg）的待确认快照（不保存）。profile_id 固定为 1，base_profile_version 取 get_profile 返回值（未建档为 null）；height_cm/body_weight_kg 为有限正数，gender 为 male/female 或 null。"
 GET_PROFILE_UPDATE_STATUS_DESCRIPTION = "按原 proposal_id 只读核对画像快照状态（pending/processing/saved/invalidated/conflicted），仅 saved 返回完整固定结果。"
 
 class GetProfileArguments(BusinessModel):

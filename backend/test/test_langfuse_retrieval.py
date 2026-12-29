@@ -37,7 +37,7 @@ from evaluation.retrieval import upload_payload
 from evaluation.retrieval_metrics import evaluate
 from test.test_retrieval_rerank_evaluation import rerank_document
 
-DATASET_PATH = support.BACKEND / "dataset/evaluation/rebuild-v6"
+DATASET_PATH = support.BACKEND / "dataset/evaluation/rebuild-v7"
 PROJECT_ID, ENVIRONMENT = "memory-project", "default"
 
 

@@ -24,21 +24,20 @@ const valueNodes = (content, label) => {
 };
 const fieldValue = (content, label) => valueNodes(content, label).map(textOf).join("");
 
-const LABELS = ["训练目标", "训练经验", "身高", "体重", "体重测量日期", "性别"];
+const LABELS = ["训练目标", "训练经验", "身高", "体重", "性别"];
 const content = makeProfile({
   experience: "力量训练新手",
-  height_cm: 175.5, body_weight_kg: 70.25, body_weight_measured_on: "2024-02-29",
+  height_cm: 175.5, body_weight_kg: 70.25,
 });
 
-assert.deepEqual(fieldsOf(content).map((item) => textOf(item.title)), LABELS, "画像字段集合与顺序固定为六");
+assert.deepEqual(fieldsOf(content).map((item) => textOf(item.title)), LABELS, "画像字段集合与顺序固定为五");
 for (const [label, value] of [
   ["训练目标", "增肌"], ["训练经验", "力量训练新手"],
-  ["身高", "175.5 cm"], ["体重", "70.25 kg"], ["体重测量日期", "2024-02-29"], ["性别", "未知"],
+  ["身高", "175.5 cm"], ["体重", "70.25 kg"], ["性别", "未知"],
 ])
   assert.equal(fieldValue(content, label), value, `${label} 未展示取值`);
 
 assert.equal(fieldValue({ ...content, experience: null }, "训练经验"), "未知");
-assert.equal(fieldValue({ ...content, body_weight_measured_on: null }, "体重测量日期"), "未知");
 assert.equal(fieldValue({ ...content, gender: "male" }, "性别"), "男性");
 assert.equal(fieldValue({ ...content, gender: "female" }, "性别"), "女性");
 assert.equal(fieldValue({ ...content, gender: null }, "性别"), "未知");
@@ -50,4 +49,4 @@ for (const p of ["../src/features/profile/ProfilePage.tsx", "../src/features/cha
   assert.match(txt, /import ProfileFields from ["'][^"']*ProfileFields["']/);
   assert.match(txt, /<ProfileFields content=/);
 }
-console.log("PASS: 画像六字段集合与顺序、性别与日期边界、两处展示位点共用");
+console.log("PASS: 画像五字段集合与顺序、性别与边界、两处展示位点共用");

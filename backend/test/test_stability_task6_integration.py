@@ -30,7 +30,8 @@ from test.test_stability_task3 import (
 PROFILE = {
     "goal": "增肌",
     "experience": "新手",
-    "height_cm": 175.0, "body_weight_kg": 70.0, "body_weight_measured_on": None,
+    "height_cm": 175.0, "body_weight_kg": 70.0,
+    "gender": None,
 }
 
 CONFIRM_TABLES = (

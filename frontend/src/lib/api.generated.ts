@@ -1709,12 +1709,10 @@ export interface components {
         ProfileContent: {
             /** Body Weight Kg */
             body_weight_kg: number;
-            /** Body Weight Measured On */
-            body_weight_measured_on: string | null;
             /** Experience */
             experience: string | null;
             /** Gender */
-            gender?: ("male" | "female") | null;
+            gender: ("male" | "female") | null;
             /** Goal */
             goal: string | null;
             /** Height Cm */

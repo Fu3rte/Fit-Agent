@@ -142,9 +142,9 @@ def test_lookup_ignores_saved_restrictions_but_generation_applies_them():
         experience=None,
         height_cm=175,
         body_weight_kg=70,
-        body_weight_measured_on=None,
+        gender=None,
     )
-    # 6-key ProfileContent carries no retrieval restrictions even in generation mode.
+    # 5-key ProfileContent carries no retrieval restrictions even in generation mode.
     gen_from_profile = evaluate_search_conditions(
         CatalogSearchArguments(purpose="generation", name="卧推"),
         profile,

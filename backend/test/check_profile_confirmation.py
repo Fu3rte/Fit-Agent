@@ -74,7 +74,7 @@ EXPECTED_TOOLS = {
 }
 FULL_PROFILE = {
     "goal": "增肌", "experience": "新手",
-    "height_cm": 175.5, "body_weight_kg": 70.5, "body_weight_measured_on": "2026-01-02",
+    "height_cm": 175.5, "body_weight_kg": 70.5,
     "gender": "male",
 }
 PREPARE_FIELDS = {"proposal_id", "profile_id", "base_profile_version", "payload"}

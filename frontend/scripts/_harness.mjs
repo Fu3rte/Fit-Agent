@@ -102,7 +102,6 @@ export const makeProfile = (overrides = {}) => ({
   experience: null,
   height_cm: 175,
   body_weight_kg: 70,
-  body_weight_measured_on: null,
   gender: null,
   ...overrides,
 });

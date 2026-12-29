@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.agent.prompts import SYSTEM_PROMPT
+from app.agent.tools.profile import profile_tool_declarations
 from app.application.business.plans import PlanService
 from app.application.business.profile import validate_content
 from app.domain.business.errors import (
@@ -20,7 +21,7 @@ from app.domain.business.models import (
 
 PROFILE = {
     "goal": None, "experience": None,
-    "height_cm": 175.5, "body_weight_kg": 70.25, "body_weight_measured_on": "2024-02-29",
+    "height_cm": 175.5, "body_weight_kg": 70.25,
     "gender": None,
 }
 
@@ -33,21 +34,29 @@ def test_measurements_reject_invalid_values(field, value):
     assert any(error.path == f"/payload/{field}" for error in caught.value.errors)
 
 
-@pytest.mark.parametrize("field", ["height_cm", "body_weight_kg", "body_weight_measured_on"])
+@pytest.mark.parametrize("field", ["height_cm", "body_weight_kg"])
 def test_measurements_require_keys(field):
     with pytest.raises(InvalidBusinessPayload) as caught:
         validate_content(ProfileContent, {key: value for key, value in PROFILE.items() if key != field})
     assert any(error.path == f"/payload/{field}" for error in caught.value.errors)
 
 
-def test_measurement_date_and_precision():
+def test_five_key_profile_and_precision():
     assert ProfileContent.model_validate(PROFILE).model_dump() == PROFILE
-    assert ProfileContent.model_validate({**PROFILE, "body_weight_measured_on": None}).body_weight_measured_on is None
-    for value in ("2023-02-29", "2024-2-29", "tomorrow"):
+    precise = {**PROFILE, "height_cm": 175.55, "body_weight_kg": 70.125}
+    assert ProfileContent.model_validate(precise).model_dump() == precise
+    with pytest.raises(ValidationError):
+        ProfileContent.model_validate({**PROFILE, "body_weight_measured_on": "2024-02-29"})
+    assert "完整五键" in SYSTEM_PROMPT
+    assert "body_weight_measured_on" not in SYSTEM_PROMPT
+    expected_keys = {"goal", "experience", "height_cm", "body_weight_kg", "gender"}
+    for missing in expected_keys:
         with pytest.raises(ValidationError):
-            ProfileContent.model_validate({**PROFILE, "body_weight_measured_on": value})
-    assert "仅更新身高时保留体重及其日期" in SYSTEM_PROMPT
-    assert "更新体重时记录本次测量日期，未提供则置 null" in SYSTEM_PROMPT
+            ProfileContent.model_validate({key: value for key, value in PROFILE.items() if key != missing})
+    prepare = next(d for d in profile_tool_declarations() if d.name == "prepare_profile_update")
+    payload_schema = prepare.parameters["properties"]["payload"]
+    assert set(payload_schema["properties"]) == expected_keys
+    assert set(payload_schema["required"]) == expected_keys
 
 
 def test_plan_profile_basis():
@@ -89,6 +98,13 @@ def test_profile_rejects_removed_keys_on_write_and_strips_on_legacy_read():
         "forbidden_exercise_ids": ["0001"],
     }
     assert set(legacy) - set(PROFILE) == LEGACY_PROFILE_KEYS
+    assert "body_weight_measured_on" not in LEGACY_PROFILE_KEYS
+    with pytest.raises(ValidationError):
+        ProfileRecord.model_validate({
+            "version": 2,
+            "content": {**legacy, "body_weight_measured_on": "2024-02-29"},
+            "updated_at": 100,
+        })
     for key in LEGACY_PROFILE_KEYS:
         with pytest.raises(ValidationError):
             ProfileContent.model_validate({**PROFILE, key: legacy[key]})

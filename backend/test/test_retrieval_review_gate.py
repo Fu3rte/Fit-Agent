@@ -26,7 +26,7 @@ from evaluation import retrieval_support as support
 from evaluation.dataset import load_for_evaluation, load_for_review
 from evaluation.retrieval import validate_group
 
-DATASET_PATH = support.BACKEND / "dataset/evaluation/rebuild-v6"
+DATASET_PATH = support.BACKEND / "dataset/evaluation/rebuild-v7"
 QUERY_ID = "q-lookup-001"
 UNREVIEWED = "0023"
 ARTIFACT = (

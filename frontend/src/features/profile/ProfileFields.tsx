@@ -10,7 +10,6 @@ export default function ProfileFields({ content }: { content: ProfileContentWire
   const numFields = [
     ["身高", `${content.height_cm} cm`],
     ["体重", `${content.body_weight_kg} kg`],
-    ["体重测量日期", content.body_weight_measured_on ?? "未知"],
     ["性别", content.gender === "male" ? "男性" : content.gender === "female" ? "女性" : "未知"],
   ] as const;
   return (

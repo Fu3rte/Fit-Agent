@@ -84,15 +84,15 @@ def _copy_version(tmp_path: Path) -> Path:
     return target
 
 
-def test_default_entry_points_use_rebuild_v6():
-    current = DATA_ROOT / "rebuild-v6"
+def test_default_entry_points_use_rebuild_v7():
+    current = DATA_ROOT / "rebuild-v7"
     assert DEFAULT_VERSION_DIR == current
     assert _parse_args([]).version_dir == current
     assert df._parse_args(["check", "--source", "x"]).dataset == current
     assert gu._parse_args(["external-review", "--source", "x"]).dataset == current
 
 
-def test_langfuse_cli_defaults_use_rebuild_v6(monkeypatch):
+def test_langfuse_cli_defaults_use_rebuild_v7(monkeypatch):
     seen = {}
 
     def fake_sync(args):

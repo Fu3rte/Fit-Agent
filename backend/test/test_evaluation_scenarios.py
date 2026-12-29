@@ -138,7 +138,7 @@ NOW = 1_760_000_000_000
 
 
 def _profile(goal="增肌", experience=None):
-    return ProfileContent(height_cm=170, body_weight_kg=70, body_weight_measured_on=None, goal=goal, experience=experience)
+    return ProfileContent(height_cm=170, body_weight_kg=70, goal=goal, experience=experience, gender=None)
 
 
 def _msg_entry(sid, eid, parent_id, run_id, msg, stamp):
@@ -164,7 +164,7 @@ def test_judge_timeout_default_and_override():
 
 @pytest.fixture(scope="module")
 def dataset():
-    return load_for_evaluation(BACKEND / "dataset" / "evaluation" / "rebuild-v6")
+    return load_for_evaluation(BACKEND / "dataset" / "evaluation" / "rebuild-v7")
 
 
 @pytest.fixture
@@ -251,7 +251,7 @@ async def test_initial_state_rejects_empty_profile_and_accepts_missing(dataset, 
         await runtime.service.create_session_result(sid, "empty")
         with pytest.raises(ValidationError) as error:
             await _seed_initial_state(runtime, state, NOW)
-        assert {item["loc"] for item in error.value.errors()} == {("height_cm",), ("body_weight_kg",), ("body_weight_measured_on",)}
+        assert {item["loc"] for item in error.value.errors()} == {("height_cm",), ("body_weight_kg",), ("gender",)}
         assert (await read_business_projection(runtime.business_repository, [sid])).profile is None
 
 

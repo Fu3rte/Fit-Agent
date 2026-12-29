@@ -114,7 +114,7 @@ def link(event_id="e01", checkpoint_id="cp1", scenario_id="s-test-01", run_id="r
 
 
 def profile(**overrides):
-    values = {"goal": "增肌", "experience": "新手", "height_cm": 175.0, "body_weight_kg": 70.0, "body_weight_measured_on": None, "gender": None}
+    values = {"goal": "增肌", "experience": "新手", "height_cm": 175.0, "body_weight_kg": 70.0, "gender": None}
     values.update(overrides)
     return ProfileContent(**values)
 

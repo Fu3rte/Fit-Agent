@@ -258,7 +258,7 @@ async def check_argument_preparation(root: Path) -> dict:
                 {"profile_id": 1, "payload": payload()},
                 {**arguments, "profile_id": "1"},
                 {**arguments, "extra": "None"},
-                prepare_arguments("None", payload(body_weight_measured_on="None")),
+                prepare_arguments("None", payload(height_cm="None")),
             ]
         )
         for value in invalid:
@@ -307,6 +307,7 @@ async def check_payload_errors(root: Path) -> dict:
             payload(availability="每周四次"),
             payload(health_notes="无"),
             payload(movement_restrictions="无"),
+            payload(body_weight_measured_on="2026-01-01"),
         ):
             message = await fixture.invoke(
                 PREPARE, prepare_arguments(None, data), context
@@ -314,7 +315,7 @@ async def check_payload_errors(root: Path) -> dict:
             assert message.is_error is True
             schema_rejected.append(message_text(message)[:48])
 
-        # 合法六键画像可以保存。
+        # 合法五键画像可以保存。
         valid = payload()
         ids = await propose(fixture, session_id, prepare_arguments(None, valid))
         saved = envelope(await fixture.tool_save(ids))

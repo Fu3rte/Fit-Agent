@@ -65,7 +65,6 @@ def _profile_payload(**overrides: Any) -> dict[str, Any]:
         "experience": None,
         "height_cm": 175.0,
         "body_weight_kg": 70.0,
-        "body_weight_measured_on": None,
         "gender": None,
     }
     payload.update(overrides)

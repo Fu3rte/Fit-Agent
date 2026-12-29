@@ -25,7 +25,7 @@ from evaluation.scenarios import (
     frozen_scenario_sha256,
 )
 
-DATASET_PATH = BACKEND / "dataset" / "evaluation" / "rebuild-v6"
+DATASET_PATH = BACKEND / "dataset" / "evaluation" / "rebuild-v7"
 
 
 @pytest.fixture(scope="module")

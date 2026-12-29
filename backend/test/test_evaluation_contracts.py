@@ -64,7 +64,6 @@ def profile_content(**overrides):
         "experience": None,
         "height_cm": 175.0,
         "body_weight_kg": 70.0,
-        "body_weight_measured_on": None,
         "gender": None,
     }
     values.update(overrides)

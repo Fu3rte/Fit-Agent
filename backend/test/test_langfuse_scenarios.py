@@ -43,7 +43,7 @@ from evaluation.scenarios import (
     frozen_scenario_sha256,
 )
 
-DATASET_PATH = BACKEND / "dataset" / "evaluation" / "rebuild-v6"
+DATASET_PATH = BACKEND / "dataset" / "evaluation" / "rebuild-v7"
 VERIFY_STAMP = datetime(2026, 1, 1, tzinfo=UTC)
 
 

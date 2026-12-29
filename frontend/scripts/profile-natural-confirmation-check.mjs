@@ -10,7 +10,7 @@ const payload = makeProfile({ experience: "训练一年", height_cm: 175.5, body
 
 assert.deepEqual(parseProfileContent(payload), payload);
 assert.deepEqual(parseProfileResponse({ version: null, content: null }), { version: null, content: null });
-for (const key of ["height_cm", "body_weight_kg", "body_weight_measured_on"]) {
+for (const key of ["height_cm", "body_weight_kg"]) {
   const missing = { ...payload };
   delete missing[key];
   assert.throws(() => parseProfileContent(missing), `${key} 缺失须拒绝`);
@@ -18,10 +18,6 @@ for (const key of ["height_cm", "body_weight_kg", "body_weight_measured_on"]) {
 for (const key of ["height_cm", "body_weight_kg"])
   for (const invalid of [null, true, "70", 0, -1, NaN, Infinity, -Infinity])
     assert.throws(() => parseProfileContent({ ...payload, [key]: invalid }), `${key} 非法值须拒绝`);
-for (const invalid of ["2025-02-29", "2024-13-01", "0000-01-01", "2024-2-01", 20240229])
-  assert.throws(() => parseProfileContent({ ...payload, body_weight_measured_on: invalid }));
-for (const date of ["0001-01-01", "0099-12-31", "2024-02-29"])
-  assert.equal(parseProfileContent({ ...payload, body_weight_measured_on: date }).body_weight_measured_on, date);
 assert.throws(() => parseProfileContent({ ...payload, extra: 1 }));
 assert.throws(() => parseProfileProposalArguments({ profile_id: 1, base_profile_version: null, payload: { ...payload, height_cm: null } }));
 
@@ -81,8 +77,8 @@ const failedRound = applyReActEvent(preparedRound(), event("tool_result", {
 assert.equal(failedRound.entries.at(-1).profile, undefined, "失败结果不展示画像");
 assert.equal(failedRound.entries.at(-1).status, "failed", "失败结果按失败展示");
 
-for (const removed of ["environment", "availability", "health_notes", "movement_restrictions", "unavailable_equipment", "forbidden_exercise_ids"]) {
+for (const removed of ["environment", "availability", "health_notes", "movement_restrictions", "unavailable_equipment", "forbidden_exercise_ids", "body_weight_measured_on"]) {
   assert.throws(() => parseProfileContent({ ...payload, [removed]: null }), `${removed} 已移除须拒绝`);
 }
 
-console.log("PASS: 画像六键快照完整对象展示、实时与历史一致、已移除字段拒绝、失败与协议异常不形成展示");
+console.log("PASS: 画像五键快照完整对象展示、实时与历史一致、已移除字段拒绝、失败与协议异常不形成展示");

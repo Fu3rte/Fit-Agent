@@ -57,7 +57,7 @@ from test.test_external_judge_checkpoints import (
 )
 from test.test_sdk_summary import _retrieval_run, _write_scenario_run
 
-DATASET_DIR = BACKEND / "dataset" / "evaluation" / "rebuild-v6"
+DATASET_DIR = BACKEND / "dataset" / "evaluation" / "rebuild-v7"
 DATASET = load_for_evaluation(DATASET_DIR)
 _SAMPLE_FIELDS = (
     "example_id", "scenario_id", "scoring_mode", "status", "execution_status", "execution_sha256",

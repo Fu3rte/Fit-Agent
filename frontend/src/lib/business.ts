@@ -97,11 +97,10 @@ function parseStatusResult<T extends { proposal_id: string }>(
 }
 
 export function parseProfileContent(value: unknown): ProfileContentWire {
-  const r = obj(value, [...TEXT_KEYS, "height_cm", "body_weight_kg", "body_weight_measured_on", "gender"], "画像");
+  const r = obj(value, [...TEXT_KEYS, "height_cm", "body_weight_kg", "gender"], "画像");
   const content: Partial<ProfileContentWire> = {
     height_cm: requirePositiveNumber(r.height_cm, "height_cm"),
     body_weight_kg: requirePositiveNumber(r.body_weight_kg, "body_weight_kg"),
-    body_weight_measured_on: nullable(r.body_weight_measured_on, requireDate, "body_weight_measured_on"),
     gender: nullable(r.gender, (v) => requireEnum(v, GENDERS, "gender"), "gender"),
   };
   for (const k of TEXT_KEYS) content[k] = nullableNonBlank(r[k], k);

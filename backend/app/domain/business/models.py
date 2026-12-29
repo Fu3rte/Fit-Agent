@@ -13,7 +13,7 @@ from pydantic import (
 )
 
 PROFILE_TEXT_FIELDS = ("goal", "experience")
-PROFILE_FIELDS = PROFILE_TEXT_FIELDS + ("height_cm", "body_weight_kg", "body_weight_measured_on", "gender")
+PROFILE_FIELDS = PROFILE_TEXT_FIELDS + ("height_cm", "body_weight_kg", "gender")
 LEGACY_PROFILE_KEYS = frozenset({
     "environment",
     "availability",
@@ -36,7 +36,6 @@ SaveConfirmationStatus: TypeAlias = Literal["processing", "saved", "failed"]
 SearchPurpose: TypeAlias = Literal["lookup", "generation", "replacement"]
 _Uuid: TypeAlias = Annotated[str, Field(pattern=STANDARD_UUID)]
 _OptUuid: TypeAlias = Annotated[str | None, Field(pattern=STANDARD_UUID)]
-_OptDate: TypeAlias = Annotated[str | None, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 _PosInt: TypeAlias = Annotated[int, Field(gt=0)]
 _OptPosInt: TypeAlias = Annotated[int | None, Field(gt=0)]
 _NonNegFloat: TypeAlias = Annotated[float | None, Field(ge=0)]
@@ -129,9 +128,7 @@ class ProfileContent(BusinessModel):
     experience: str | None
     height_cm: float = Field(gt=0)
     body_weight_kg: float = Field(gt=0)
-    body_weight_measured_on: _OptDate
-    gender: Gender | None = None
-    _validate_date = field_validator("body_weight_measured_on")(_check_date)
+    gender: Gender | None
     _validate_text = field_validator(*PROFILE_TEXT_FIELDS)(_nonblank_text)
     def is_empty(self) -> bool:
         return all(getattr(self, name) is None for name in PROFILE_FIELDS)

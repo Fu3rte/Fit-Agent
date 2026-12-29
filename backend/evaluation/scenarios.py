@@ -148,7 +148,7 @@ from evaluation.scenario_evidence import (
 )
 
 SCENARIO_ROOT = BACKEND / "temp" / "evaluation-scenarios"
-DEFAULT_VERSION_DIR = BACKEND / "dataset" / "evaluation" / "rebuild-v6"
+DEFAULT_VERSION_DIR = BACKEND / "dataset" / "evaluation" / "rebuild-v7"
 DEFAULT_JUDGE_TIMEOUT = 300.0
 EVENT_TYPES = {"message", "confirm", "cancel", "session_switch", "restart"}
 RAGAS_PROTOCOL_VERSION = "fit-agent-scenario-ragas-protocol-1"
@@ -1843,8 +1843,8 @@ def _require_execution_config(
         validate_timeout(judge_timeout)
 
 def require_current_scenario_dataset(dataset: EvaluationDataset) -> None:
-    if dataset.version != "rebuild-v6":
-        raise DatasetError("当前业务场景执行要求 rebuild-v6")
+    if dataset.version != "rebuild-v7":
+        raise DatasetError("当前业务场景执行要求 rebuild-v7")
 
 def require_frozen_scenario(dataset: EvaluationDataset, scenario: dict) -> None:
     require_current_scenario_dataset(dataset)

@@ -266,6 +266,22 @@ def test_nl_negation_fallback_in_conditions_and_fts_tokens(tmp_path: Path):
     )
     assert mixed.conditions.available_equipment == ("body weight", "dumbbell")
 
+    explicit = rc.evaluate_search_conditions(
+        CatalogSearchArguments(
+            purpose="replacement",
+            name="不用哑铃单臂划船，哑铃背部还有哪些划船",
+            equipment="dumbbell",
+            body_part="back",
+            excluded_ids=["0292"],
+        ),
+        gym,
+        catalog,
+        mappings,
+    )
+    assert explicit.conditions.equipment == "dumbbell"
+    assert "dumbbell" in explicit.conditions.available_equipment
+    assert not any("检索词排除器械含" in note and "dumbbell" in note for note in explicit.condition_notes)
+
     # Negated equipment terms must not survive into FTS relaxed/synonym expansion tokens.
     corpus = ri.RetrievalCorpus.load()
     db_path = tmp_path / "actions-fts-neg.db"

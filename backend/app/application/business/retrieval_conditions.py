@@ -92,12 +92,13 @@ def evaluate_search_conditions(arguments: CatalogSearchArguments, profile: Profi
         unavail = saved_unavail | temp_unavail
         removed = unavail | temp_excl_equip
         _req(not (declared & removed), "available_equipment: 本次可用器械与已保存或临时不可用限制冲突。", be.EquipmentRestrictionConflict)
-        # Lightweight NL negation fallback only narrows implicit candidates; it never conflicts with explicit available_equipment.
+        # Lightweight NL negation fallback only narrows implicit candidates; explicit equipment constraints take priority.
         nl_neg = rf.parse_negated_equipment(arguments.name, mappings)
-        nl_only_excl = (set(nl_neg.excluded_equipment) & set(catalog.equipment)) - declared - removed
+        explicit_eq = {filtered["equipment"]} if filtered.get("equipment") else set()
+        nl_only_excl = (set(nl_neg.excluded_equipment) & set(catalog.equipment)) - declared - explicit_eq - removed
         is_bw_env = _is_home_or_outdoor(env)
         base_available = {BODY_WEIGHT} if (is_bw_env or nl_neg.no_equipment) else set(catalog.equipment)
-        available = (base_available | declared) - (removed | nl_only_excl)
+        available = (base_available | declared | explicit_eq) - (removed | nl_only_excl)
         excluded = sorted(set(saved_forbid) | set(temp_excl))
         notes = [
             *([f"环境={env}"] if env is not None else []),

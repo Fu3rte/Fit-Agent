@@ -28,7 +28,7 @@ from evaluation.retrieval_metrics import evaluate_staged
 from evaluation.scenarios import SearchStageRecord, executed_index_identity
 from test.evaluation_fixtures import make_document
 
-DATASET_PATH = support.BACKEND / "dataset/evaluation/rebuild-v6"
+DATASET_PATH = support.BACKEND / "dataset/evaluation/rebuild-v7"
 ENDPOINT = (
     "https://ws-example.cn-beijing.maas.aliyuncs.com"
     "/api/v1/services/rerank/text-rerank/text-rerank"

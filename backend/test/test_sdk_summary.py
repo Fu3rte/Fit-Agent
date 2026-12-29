@@ -35,7 +35,7 @@ from evaluation.scenarios import (
 )
 from evaluation.scenarios import code_identity as scenario_code_identity
 
-DATASET = load_for_evaluation(BACKEND / "dataset" / "evaluation" / "rebuild-v6")
+DATASET = load_for_evaluation(BACKEND / "dataset" / "evaluation" / "rebuild-v7")
 SCENARIOS = {scenario["scenario_id"]: scenario for scenario in DATASET.scenarios}
 # 历史布局用例沿用 langsmith 模块别名；langfuse 布局用例显式传入对应平台模块。
 ls = lss

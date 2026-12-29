@@ -58,7 +58,7 @@ REBUILD_V3_SCENARIO_CATEGORIES = {
 }
 SCENARIO_BASELINES = {
     **{v: (SCENARIO_COUNT, SCENARIO_CATEGORIES) for v in ("rebuild-v1", "rebuild-v2")},
-    **{v: (REBUILD_V3_SCENARIO_COUNT, REBUILD_V3_SCENARIO_CATEGORIES) for v in ("rebuild-v3", "rebuild-v4", "rebuild-v5", "rebuild-v6")},
+    **{v: (REBUILD_V3_SCENARIO_COUNT, REBUILD_V3_SCENARIO_CATEGORIES) for v in ("rebuild-v3", "rebuild-v4", "rebuild-v5", "rebuild-v6", "rebuild-v7")},
 }
 METRICS = ("faithfulness", "factual_correctness", "deterministic_rules")
 PROPOSAL_KINDS = ("profile", "plan", "workout")
@@ -69,6 +69,8 @@ ASSERTION_KINDS = (
 )
 SAVED_STATUS, INVALIDATED_STATUS, MESSAGE_ANSWER_MIN_CHARS = "saved", "invalidated", 8
 V6_DECISION_REF = "optimization/evaluation-rebuild-v6-provenance.md#授权与审阅"
+V7_DECISION_REF = "optimization/evaluation-rebuild-v7-provenance.md#授权与审阅"
+VERSIONED_SCHEMA_VERSIONS = {"rebuild-v6", "rebuild-v7"}
 
 def scenario_baseline(version: str) -> tuple[int, dict[str, int]]:
     return SCENARIO_BASELINES.get(version, (SCENARIO_COUNT, SCENARIO_CATEGORIES))
@@ -120,9 +122,9 @@ def _read_json_file(path: Path) -> Any:
 
 def _schema_paths(version: str) -> dict[str, str]:
     paths = dict(SCHEMA_PATHS)
-    if version == "rebuild-v6":
+    if version in VERSIONED_SCHEMA_VERSIONS:
         for name in ("defs", "manifest", "scenarios"):
-            paths[name] = f"backend/dataset/evaluation/schemas/rebuild-v6/{name}.schema.json"
+            paths[name] = f"backend/dataset/evaluation/schemas/{version}/{name}.schema.json"
     return paths
 
 def _load_schemas(version: str) -> tuple[dict[str, dict], Registry]:
@@ -131,11 +133,11 @@ def _load_schemas(version: str) -> tuple[dict[str, dict], Registry]:
         path = REPO / rel
         _fail_if(path.is_symlink() or not path.is_file(), "固定本地 Schema 缺失", rel)
         doc = _read_json_file(path)
-        expected_id = SCHEMA_IDS[name].replace("/evaluation/", "/evaluation/rebuild-v6/") if version == "rebuild-v6" and name in ("defs", "manifest", "scenarios") else SCHEMA_IDS[name]
+        expected_id = SCHEMA_IDS[name].replace("/evaluation/", f"/evaluation/{version}/") if version in VERSIONED_SCHEMA_VERSIONS and name in ("defs", "manifest", "scenarios") else SCHEMA_IDS[name]
         _fail_if(not isinstance(doc, dict) or doc.get("$id") != expected_id, f"Schema 身份不符，期望 {expected_id}", rel)
         schemas[name] = doc
         resources.append((doc["$id"], Resource.from_contents(doc, default_specification=DRAFT202012)))
-    if version == "rebuild-v6":
+    if version in VERSIONED_SCHEMA_VERSIONS:
         hist = _read_json_file(REPO / SCHEMA_PATHS["defs"])
         resources.append((hist["$id"], Resource.from_contents(hist, default_specification=DRAFT202012)))
     return schemas, Registry().with_resources(resources)
@@ -581,7 +583,9 @@ def _quota_report(queries: list[dict], scenarios: list[dict]) -> dict:
     return {"purposes": {n: purposes[n] for n in PURPOSE_QUOTAS}, "expect_empty": {n: empty[n] for n in EMPTY_QUOTAS}, "scenario_categories": {n: categories[n] for n in SCENARIO_CATEGORIES}}
 
 def _approval_report(manifest: dict, queries: list[dict], qrels: list[dict], scenarios: list[dict], assets: dict[str, Path]) -> dict:
-    issues, delegated = [], manifest["dataset_version"] == "rebuild-v6"
+    decision_ref = {"rebuild-v6": V6_DECISION_REF, "rebuild-v7": V7_DECISION_REF}.get(manifest["dataset_version"])
+    delegated = decision_ref is not None
+    issues = []
     qrels_by_query: dict[str, list[dict]] = {}
     for qrel in qrels:
         qrels_by_query.setdefault(qrel["query_id"], []).append(qrel)
@@ -594,12 +598,12 @@ def _approval_report(manifest: dict, queries: list[dict], qrels: list[dict], sce
         issues.extend(_review_issues(qrel["review"], f"qrels.jsonl:{qrel['query_id']}/{qrel['corpus_id']}", qrel_digest(qrel)))
     for s in scenarios:
         sid = s["scenario_id"]
-        if delegated and (s["review"]["reviewer"] != "Worker" or s["review"]["decision_ref"] != V6_DECISION_REF):
+        if delegated and (s["review"]["reviewer"] != "Worker" or s["review"]["decision_ref"] != decision_ref):
             issues.append(f"scenarios.jsonl:{sid}: 委托审阅来源不符")
         hashes = {aid: _sha256_file(assets[aid]) for aid in sorted(_scenario_asset_ids(s))}
         issues.extend(_review_issues(s["review"], f"scenarios.jsonl:{sid}", scenario_digest(s, hashes), delegated=delegated))
     rel = manifest["release"]
-    if delegated and (rel["reviewer"] != "Worker" or rel["decision_ref"] != V6_DECISION_REF):
+    if delegated and (rel["reviewer"] != "Worker" or rel["decision_ref"] != decision_ref):
         issues.append("manifest.json:release 委托审阅来源不符")
     if rel["status"] != "approved":
         issues.append(f"manifest.json:release 状态为 {rel['status']}")
@@ -633,7 +637,7 @@ def _load(version_dir: Path) -> EvaluationDataset:
         _fail(f"真实检索语料未通过批准校验: {exc}", "corpus.jsonl")
     _validate_corpus(corpus_rows, manifest, corpus)
     mappings = rt.load_mappings(REPO / SOURCE_PATHS["mappings"])
-    _validate_scenarios(scenario_rows, assets, current_profile=manifest["dataset_version"] == "rebuild-v6")
+    _validate_scenarios(scenario_rows, assets, current_profile=manifest["dataset_version"] == "rebuild-v7")
     evaluated = _validate_queries(query_rows, manifest, corpus.catalog, mappings, {s["scenario_id"] for s in scenario_rows})
     _validate_qrels(qrel_rows, manifest, query_rows, {r["corpus_id"] for r in corpus_rows}, corpus.catalog, evaluated)
     quota = _quota_report(query_rows, scenario_rows)
