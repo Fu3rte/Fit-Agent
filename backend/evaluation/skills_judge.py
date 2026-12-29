@@ -3,6 +3,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from app.ai.types import ReasoningEffort
 from evaluation.skills_generation import identity_digest
 from evaluation.skills_scoring import (
     EVALUATORS,
@@ -34,16 +35,21 @@ def render(template: str, row: dict) -> str:
     return KEY_RE.sub(lambda m: values[m.group(1)], template)
 
 
-def ask(openai_client, key: str, row: dict, *, judge_model: str | None = None):
+def ask(openai_client, key: str, row: dict, *, judge_model: str | None = None, thinking: ReasoningEffort | None = None):
     _, resolved_model = resolve_judge_config(model=judge_model)
     instruction = (
         f"\n\n仅返回一个严格 JSON 对象，不要输出多余文本：{{\"{key}\": \"<类别>\", \"comment\": \"<简要中文理由>\"}}。"
         f"其中 {key} 只能是 {list(CATEGORIES[key])} 之一；comment 为理由文本。"
     )
-    completion = openai_client.chat.completions.create(
-        model=resolved_model, messages=[{"role": "user", "content": render(QUESTIONS[key], row) + instruction}],
-        response_format={"type": "json_object"}, temperature=0,
-    )
+    kwargs: dict = {
+        "model": resolved_model,
+        "messages": [{"role": "user", "content": render(QUESTIONS[key], row) + instruction}],
+        "response_format": {"type": "json_object"},
+        "temperature": 0,
+    }
+    if thinking is not None:
+        kwargs["reasoning_effort"] = thinking
+    completion = openai_client.chat.completions.create(**kwargs)
     data = json.loads(completion.choices[0].message.content)
     category = data.get(key)
     if category not in CATEGORIES[key]:
@@ -75,7 +81,7 @@ def judge_score_metadata(key: str, usage: dict, *, judge_model: str | None = Non
             "method": JUDGE_METHOD, "judge_usage": usage}
 
 
-def run_judge(*, source: Path, group: str | None, limit: int, langfuse_client, openai_client, judge_model: str | None = None, judge_provider: str | None = None) -> dict:
+def run_judge(*, source: Path, group: str | None, limit: int, langfuse_client, openai_client, judge_model: str | None = None, judge_provider: str | None = None, thinking: ReasoningEffort | None = None) -> dict:
     resolved_provider, resolved_model = resolve_judge_config(model=judge_model, provider=judge_provider)
     payload = build_payload(source)
     rows = [r for r in payload["rows"] if group is None or r["upload"]["metadata"]["group"] == group]
@@ -95,7 +101,7 @@ def run_judge(*, source: Path, group: str | None, limit: int, langfuse_client, o
             skipped += 1
             continue
         for key in missing:
-            cat, comment, usage = ask(openai_client, key, row, judge_model=resolved_model)
+            cat, comment, usage = ask(openai_client, key, row, judge_model=resolved_model, thinking=thinking)
             langfuse_client.create_score(
                 trace_id=trace_id, name=key, value=cat, data_type=PROGRAMMATIC_CHANNEL["data_type"],
                 comment=comment, score_id=judge_score_id(payload["run_id"], row["row_id"], key),

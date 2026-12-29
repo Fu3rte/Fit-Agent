@@ -4,7 +4,12 @@ from time import monotonic
 from app.ai.messages import SystemMessage, Tool, ToolCall, UserMessage
 from app.ai.model_capabilities import resolve_model_spec
 from app.ai.stream import stream
-from app.ai.types import StreamOptions
+from app.ai.types import (
+    ContextWindowPreset,
+    MaxTokensPreset,
+    ReasoningEffort,
+    StreamOptions,
+)
 from app.model_config import ModelConfig
 
 DIAGNOSTIC_TOOL_NAME = "diagnostic_echo"
@@ -37,9 +42,29 @@ def _elapsed_ms(started: float) -> int:
     return max(0, int((monotonic() - started) * 1000))
 
 
-async def run_diagnostic(*, api: str, base_url: str, model: str, provider: str, api_key: str) -> dict:
-    spec = resolve_model_spec(ModelConfig(api=api, base_url=base_url, model=model, provider=provider, api_key=api_key))
-    options: StreamOptions = {"api_key": api_key, "max_tokens": 1024}
+async def run_diagnostic(
+    *,
+    api: str,
+    base_url: str,
+    model: str,
+    provider: str,
+    api_key: str,
+    thinking: ReasoningEffort = "high",
+    max_tokens: MaxTokensPreset | None = None,
+    context_window: ContextWindowPreset | None = None,
+) -> dict:
+    spec = resolve_model_spec(ModelConfig(
+        api=api,
+        base_url=base_url,
+        model=model,
+        provider=provider,
+        api_key=api_key,
+        thinking=thinking,
+        max_tokens=max_tokens,
+        context_window=context_window,
+    ))
+    # Ensure Anthropic high-tier budget (16384) fits with max_tokens > budget + 1024 without exceeding spec.max_tokens.
+    options: StreamOptions = {"api_key": api_key, "max_tokens": min(17408, spec.max_tokens), "reasoning_effort": thinking}
     context = {"messages": [
         SystemMessage(role="system", content=_INSTRUCTIONS, tools_added=[_TOOL], timestamp=0),
         UserMessage(role="user", content="执行诊断。", timestamp=0),

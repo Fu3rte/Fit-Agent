@@ -1,58 +1,144 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button } from "@/components/ui/button";
-import { DatePicker } from "@/components/ui/date-picker";
-import { Field, FieldTitle } from "@/components/ui/field";
 import { listWorkouts } from "@/lib/api";
+import type { WorkoutRecordWire } from "@/lib/contract";
 import { WORKOUT_QUERY_KEY } from "@/lib/query";
-import { cn } from "@/lib/utils";
+import TrainingCalendar from "./TrainingCalendar";
 import WorkoutRecordDetail from "./WorkoutRecordDetail";
-import WorkoutRecordList from "./WorkoutRecordList";
-import { isRejectedDateRange, resolveSelectedRecord } from "./workoutBrowse";
+import {
+  clampMonth,
+  computeMonthBounds,
+  currentMonthKey,
+  groupRecordsByDate,
+  monthDateRange,
+  monthParts,
+  resolveSelectedDate,
+} from "./workoutBrowse";
 
-const PAGE_SIZE = 10;
-interface RecordsFilter { date_from: string; date_to: string; page: number; }
+const MONTH_PAGE_SIZE = 100;
+const EMPTY_MSG = "还没有训练记录。";
+
+async function fetchWorkoutBounds(signal?: AbortSignal) {
+  const latest = await listWorkouts({ page: 1, page_size: 1 }, signal);
+  if (latest.total === 0) {
+    return { total: 0, earliestDate: null as string | null, latestDate: null as string | null };
+  }
+  const latestDate = latest.items[0]?.performed_on ?? null;
+  if (latest.total === 1) {
+    return { total: 1, earliestDate: latestDate, latestDate };
+  }
+  const earliest = await listWorkouts({ page: latest.total, page_size: 1 }, signal);
+  return {
+    total: latest.total,
+    earliestDate: earliest.items[0]?.performed_on ?? latestDate,
+    latestDate,
+  };
+}
+
+async function fetchMonthWorkouts(monthKey: string, signal?: AbortSignal): Promise<WorkoutRecordWire[]> {
+  const range = monthDateRange(monthKey);
+  const first = await listWorkouts({ ...range, page: 1, page_size: MONTH_PAGE_SIZE }, signal);
+  const items = [...first.items];
+  for (let page = 2; items.length < first.total && first.page_size > 0; page += 1) {
+    const next = await listWorkouts({ ...range, page, page_size: MONTH_PAGE_SIZE }, signal);
+    if (next.items.length === 0) break;
+    items.push(...next.items);
+  }
+  return items;
+}
+
+const PageSkeleton = () => (
+  <div
+    aria-hidden
+    className="grid grid-cols-1 items-start gap-4 @min-[840px]:min-h-0 @min-[840px]:flex-1 @min-[840px]:grid-cols-[minmax(0,1fr)_minmax(0,1.12fr)] @min-[840px]:grid-rows-[minmax(0,1fr)] @min-[840px]:items-stretch @min-[840px]:gap-5"
+  >
+    <div className="h-[396px] animate-pulse rounded-xl border border-border bg-card motion-reduce:animate-none" />
+    <div className="h-[260px] animate-pulse rounded-xl border border-border bg-card motion-reduce:animate-none" />
+  </div>
+);
 
 export default function WorkoutRecordsPage() {
-  const [filter, setFilter] = useState<RecordsFilter>({ date_from: "", date_to: "", page: 1 });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [viewMonth, setViewMonth] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
-  const query = { ...filter, page_size: PAGE_SIZE };
-  const blocked = isRejectedDateRange(filter.date_from, filter.date_to);
-  const records = useQuery({ queryKey: [...WORKOUT_QUERY_KEY, "list", query], queryFn: ({ signal }) => listWorkouts(query, signal), enabled: !blocked });
-  const patch = (change: Partial<RecordsFilter>) => setFilter((c) => ({ ...c, ...change }));
-  const list = records.data;
-  const selected = list === undefined ? null : resolveSelectedRecord(list.items, selectedId);
+  const boundsQuery = useQuery({
+    queryKey: [...WORKOUT_QUERY_KEY, "bounds"],
+    queryFn: ({ signal }) => fetchWorkoutBounds(signal),
+  });
+
+  const bounds = useMemo(() => {
+    if (boundsQuery.data === undefined || boundsQuery.data.total === 0) return null;
+    return computeMonthBounds(boundsQuery.data.earliestDate, boundsQuery.data.latestDate, currentMonthKey());
+  }, [boundsQuery.data]);
+
+  const activeMonth = bounds === null ? null : clampMonth(viewMonth ?? bounds.initial, bounds.min, bounds.max);
+
+  const monthQuery = useQuery({
+    queryKey: [...WORKOUT_QUERY_KEY, "month", activeMonth],
+    queryFn: ({ signal }) => fetchMonthWorkouts(activeMonth!, signal),
+    enabled: activeMonth !== null,
+  });
+
+  const monthItems = monthQuery.data ?? [];
+  const byDate = useMemo(() => groupRecordsByDate(monthItems), [monthItems]);
+  const activeDate =
+    activeMonth === null || monthQuery.data === undefined
+      ? null
+      : resolveSelectedDate(monthItems, selectedDate, activeMonth);
+  const dayRecords = activeDate === null ? [] : byDate.get(activeDate) ?? [];
+
+  const handleMonthChange = (nextMonth: string) => {
+    setViewMonth(nextMonth);
+    setSelectedDate(null);
+  };
 
   return (
-    <div className="@container mx-auto flex h-full w-full max-w-4xl flex-col overflow-hidden">
-      <header className="shrink-0 px-6 pt-8 pb-5">
-        <h1 className="font-display text-3xl leading-none font-light tracking-tight">训练记录</h1>
-        <div className="mt-4 flex flex-wrap items-end gap-x-4 gap-y-3">
-          {([["date_from", "起始日期"], ["date_to", "结束日期"]] as const).map(([key, label]) => (
-            <Field key={key} className="w-auto gap-1.5">
-              <FieldTitle className="text-xs text-muted-foreground">{label}</FieldTitle>
-              <DatePicker label={label} emptyText="不限" value={filter[key]} className="h-9 w-32 px-3" onChange={(date) => patch({ [key]: date, page: 1 })} />
-            </Field>
-          ))}
-          <Button type="button" variant="ghost" size="sm" className="h-9 px-3"
-            disabled={filter.date_from === "" && filter.date_to === ""} onClick={() => patch({ date_from: "", date_to: "", page: 1 })}>
-            清空筛选
-          </Button>
+    <div className="@container h-full min-h-0">
+      <div className="h-full overflow-y-auto overflow-x-hidden @min-[840px]:overflow-hidden">
+        <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6 px-4 pt-6 pb-10 min-[960px]:px-7 min-[960px]:pt-10 min-[960px]:pb-8 @min-[840px]:h-full">
+          {boundsQuery.isError ? (
+            <div role="alert" className="rounded-xl border border-border bg-card px-6 py-8 text-sm text-destructive">
+              {boundsQuery.error.message}
+            </div>
+          ) : boundsQuery.data === undefined ? (
+            <PageSkeleton />
+          ) : bounds === null || activeMonth === null ? (
+            <div className="rounded-xl border border-border bg-card px-6 py-10">
+              <p className="text-[14.5px] leading-relaxed text-muted-foreground">{EMPTY_MSG}</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 items-start gap-4 @min-[840px]:min-h-0 @min-[840px]:flex-1 @min-[840px]:grid-cols-[minmax(0,1fr)_minmax(0,1.12fr)] @min-[840px]:grid-rows-[minmax(0,1fr)] @min-[840px]:items-stretch @min-[840px]:gap-5">
+              <div className="@min-[840px]:min-h-0 @min-[840px]:overflow-y-auto @min-[840px]:overflow-x-hidden">
+                <TrainingCalendar
+                  monthKey={activeMonth}
+                  minMonth={bounds.min}
+                  maxMonth={bounds.max}
+                  onMonthChange={handleMonthChange}
+                  byDate={byDate}
+                  recordCount={monthQuery.data === undefined ? null : monthItems.length}
+                  fetching={monthQuery.isFetching}
+                  selectedDate={activeDate}
+                  onSelect={setSelectedDate}
+                />
+              </div>
+              <div className="@min-[840px]:min-h-0 @min-[840px]:overflow-y-auto @min-[840px]:overflow-x-hidden">
+                <WorkoutRecordDetail
+                  key={activeDate ?? `${activeMonth}-empty`}
+                  date={activeDate}
+                  records={dayRecords}
+                  fetching={monthQuery.isFetching}
+                  error={monthQuery.isError ? monthQuery.error.message : null}
+                  emptyText={
+                    monthQuery.data !== undefined && activeDate === null
+                      ? `${monthParts(activeMonth).year} 年 ${monthParts(activeMonth).month} 月还没有训练记录。`
+                      : undefined
+                  }
+                />
+              </div>
+            </div>
+          )}
         </div>
-        {blocked && <p role="alert" className="mt-3 text-sm text-destructive">起始日期晚于结束日期。</p>}
-      </header>
-      {!blocked && (
-        <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
-          <WorkoutRecordList
-            list={list} error={records.isError ? records.error.message : null} fetching={records.isFetching} selectedId={selected?.id ?? null}
-            className={cn("h-full w-full min-w-0 @3xl:w-80 @3xl:shrink-0 @3xl:border-r @3xl:border-border @4xl:w-96", detailOpen ? "hidden @3xl:flex" : "flex")}
-            onSelect={(id) => { setSelectedId(id); setDetailOpen(true); }} onPageChange={(page) => patch({ page })}
-          />
-          <WorkoutRecordDetail record={selected} fetching={records.isFetching} className={cn("h-full min-w-0 flex-1", detailOpen ? "flex" : "hidden @3xl:flex")} onBack={() => setDetailOpen(false)} />
-        </div>
-      )}
+      </div>
     </div>
   );
 }

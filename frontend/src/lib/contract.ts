@@ -87,6 +87,9 @@ export type PendingProposalReferenceWire = ApiSchema["PendingProposalReferenceRe
 export type PendingProposalStatusWire = PendingProposalReferenceWire["status"];
 
 export type ModelApi = "openai-completions" | "anthropic-messages";
+export type ModelThinking = ApiSchema["ProviderStatusResponse"]["thinking"];
+export type ModelMaxTokens = ApiSchema["ProviderStatusResponse"]["max_tokens"];
+export type ModelContextWindow = ApiSchema["ProviderStatusResponse"]["context_window"];
 export type ProviderWriteBody = Omit<ApiSchema["ProviderWriteBody"], "api"> & { api: ModelApi };
 export type ProviderStatusWire = Omit<ApiSchema["ProviderStatusResponse"], "api"> & { api: ModelApi | null };
 export type ProviderTestWire = ApiSchema["ProviderTestResponse"];

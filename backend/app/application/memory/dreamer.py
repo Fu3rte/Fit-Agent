@@ -4,6 +4,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from concurrent.futures import CancelledError as FutureCancelledError
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -20,7 +21,7 @@ from app.ai.messages import (
 )
 from app.ai.model_capabilities import resolve_model_spec
 from app.ai.stream import complete
-from app.ai.types import DREAMER_REASONING_EFFORT
+from app.ai.types import DREAMER_REASONING_EFFORT, ReasoningEffort, StreamOptions
 from app.application.memory.store import MemoryStore
 from app.application.session.queries import SessionQueries
 from app.domain.business.models import BusinessModel
@@ -384,16 +385,24 @@ async def run_dream_llm(ctx: DreamContext, tools: dict[str, DreamTool]) -> Dream
         UserMessage(role="user", content=_build_initial_prompt(ctx), timestamp=now),
     ]
     total_input = total_output = total_reasoning = total_tokens = 0
+    efforts: tuple[ReasoningEffort | None, ...] = (DREAMER_REASONING_EFFORT, "low", None)
+    effort_idx = 0
     for _ in range(DREAMER_MAX_TURNS):
-        reply = await complete(
-            spec,
-            {"messages": messages},
-            {
-                "api_key": cfg.api_key,
-                "max_tokens": min(spec.max_tokens, 8192),
-                "reasoning_effort": DREAMER_REASONING_EFFORT,
-            },
-        )
+        while True:
+            effort = efforts[effort_idx]
+            options: StreamOptions = {"api_key": cfg.api_key, "max_tokens": spec.max_tokens}
+            if effort is not None:
+                options["reasoning_effort"] = effort
+            try:
+                reply = await complete(spec, {"messages": messages}, options)
+                break
+            except FutureCancelledError:
+                raise
+            except Exception as exc:
+                if effort_idx + 1 >= len(efforts):
+                    raise
+                logger.warning("Dreamer LLM failed with thinking=%r (%s); falling back to %r", effort, type(exc).__name__, efforts[effort_idx + 1])
+                effort_idx += 1
         messages.append(reply)
         if reply.usage is not None:
             total_input += int(reply.usage.input)

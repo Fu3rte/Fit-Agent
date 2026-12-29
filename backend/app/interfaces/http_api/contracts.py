@@ -21,6 +21,7 @@ from app.agent.telemetry import (
     ToolAttributes,
     TurnAttributes,
 )
+from app.ai.types import ContextWindowPreset, MaxTokensPreset, ReasoningEffort
 from app.domain.business.models import (
     BusinessFieldError,
     SaveConfirmationKind,
@@ -30,7 +31,7 @@ from app.domain.business.models import (
 )
 from app.domain.session.attachments import AttachmentInput
 from app.domain.session.models import OperationKind, RunStatus, SteeringStatus
-from app.model_config import API_VALUES, validate_http_url
+from app.model_config import API_VALUES, validate_http_url, validate_token_bounds
 
 
 def path_uuid(value: str) -> str:
@@ -102,6 +103,9 @@ class ProviderWriteBody(_StrictWire):
     model: str
     api_key: str
     provider: str = ""
+    thinking: ReasoningEffort = "high"
+    max_tokens: MaxTokensPreset | None = None
+    context_window: ContextWindowPreset | None = None
     @field_validator("api")
     @classmethod
     def registered(cls, value: str) -> str:
@@ -118,6 +122,10 @@ class ProviderWriteBody(_StrictWire):
         if not value.strip():
             raise ValueError("字段必须包含非空白内容")
         return value
+    @model_validator(mode="after")
+    def check_token_bounds(self):
+        validate_token_bounds(self.max_tokens, self.context_window)
+        return self
 class WorkoutQuery(WorkoutListArguments):
     model_config = ConfigDict(extra="forbid", strict=False, allow_inf_nan=False)
 
@@ -148,6 +156,9 @@ class ProviderStatusResponse(_ResponseModel):
     model: str | None
     provider: str | None
     api_key: str | None
+    thinking: ReasoningEffort
+    max_tokens: MaxTokensPreset | None
+    context_window: ContextWindowPreset | None
 
 
 class ProviderTestResponse(_ResponseModel):

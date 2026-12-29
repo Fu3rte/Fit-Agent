@@ -25,6 +25,7 @@ from ragas.metrics import FactualCorrectness, Faithfulness
 from ragas.run_config import RunConfig
 
 from app.agent.cache_observation import sanitize_endpoint
+from app.ai.types import ReasoningEffort
 from app.model_config import ModelConfig
 from evaluation.contracts import (
     GENERATION_METRICS,
@@ -77,6 +78,7 @@ class JudgeConfig:
     api_key: str = field(repr=False)
     api: str = "openai-completions"
     provider: str | None = None
+    thinking: ReasoningEffort = "high"
     def __post_init__(self) -> None:
         _chk(self.api != "openai-completions", f"Ragas 裁判不支持协议: {self.api}", InvalidJudgeConfig)
         for value, label in ((self.model, "裁判模型"), (self.base_url, "裁判服务地址"), (self.api_key, "裁判 API Key")):
@@ -94,7 +96,7 @@ class JudgeConfig:
         _chk(url.scheme not in ("http", "https") or not url.host, "裁判服务地址必须为 HTTP(S) URL", InvalidJudgeConfig)
     @classmethod
     def from_model_config(cls, config: ModelConfig) -> "JudgeConfig":
-        return cls(model=config.model, base_url=config.base_url, api_key=config.api_key, api=config.api, provider=config.provider)
+        return cls(model=config.model, base_url=config.base_url, api_key=config.api_key, api=config.api, provider=config.provider, thinking=config.thinking)
 
 def _finite_real(value: object, exc_cls: type[Exception], non_real_msg: str, non_finite_msg: str) -> float:
     _chk(isinstance(value, bool) or not isinstance(value, numbers.Real), non_real_msg, exc_cls)
@@ -534,7 +536,7 @@ class GenerationScoringSession:
         ensure_ragas_tracking_disabled()
         self._loop = loop
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(timeout))
-        self._chat = ChatOpenAI(model=self._judge.model, api_key=self._judge.api_key, base_url=self._judge.base_url, timeout=timeout, max_retries=0, temperature=0.0, http_async_client=self._http)
+        self._chat = ChatOpenAI(model=self._judge.model, api_key=self._judge.api_key, base_url=self._judge.base_url, timeout=timeout, max_retries=0, temperature=0.0, reasoning_effort=self._judge.thinking, http_async_client=self._http)
         self._run_config = RunConfig(timeout=timeout)
         self._llm = LangchainLLMWrapper(self._chat, run_config=self._run_config)
         return self._llm

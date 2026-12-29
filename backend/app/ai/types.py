@@ -34,6 +34,14 @@ class RetryPolicy:
 DEFAULT_MODEL_TIMEOUTS = ModelTimeouts()
 DEFAULT_RETRY_POLICY = RetryPolicy()
 
+ReasoningEffort: TypeAlias = Literal["low", "medium", "high"]
+DREAMER_REASONING_EFFORT: ReasoningEffort = "high"
+
+MAX_TOKENS_PRESETS = (4096, 8192, 16384, 32768, 65536, 131072)
+CONTEXT_WINDOW_PRESETS = (65536, 128000, 200000, 262144, 524288, 1000000)
+MaxTokensPreset: TypeAlias = Literal[4096, 8192, 16384, 32768, 65536, 131072]
+ContextWindowPreset: TypeAlias = Literal[65536, 128000, 200000, 262144, 524288, 1000000]
+
 class ModelSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     api: str
@@ -43,6 +51,7 @@ class ModelSpec(BaseModel):
     context_window: int = Field(gt=0)
     max_tokens: int = Field(gt=0)
     headers: dict[str, str] | None = None
+    thinking: ReasoningEffort = "high"
 
 class CallObservation(Protocol):
     @property
@@ -54,9 +63,6 @@ class CallObservation(Protocol):
 
 class LlmContext(TypedDict):
     messages: list[M.Message]
-
-ReasoningEffort: TypeAlias = Literal["low", "medium", "high"]
-DREAMER_REASONING_EFFORT: ReasoningEffort = "high"
 
 class StreamOptions(TypedDict):
     api_key: str

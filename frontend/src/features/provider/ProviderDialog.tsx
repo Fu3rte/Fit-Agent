@@ -7,8 +7,8 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { testProvider } from "@/lib/api";
-import { parseProviderWriteBody } from "@/lib/business";
-import type { ModelApi, ProviderWriteBody } from "@/lib/contract";
+import { CONTEXT_WINDOW_PRESETS, MAX_TOKENS_PRESETS, parseProviderWriteBody } from "@/lib/business";
+import type { ModelApi, ModelContextWindow, ModelMaxTokens, ModelThinking, ProviderWriteBody } from "@/lib/contract";
 import { clearProviderConfig, providerFormState, providerQueryOptions, saveProviderConfig } from "./providerConfig";
 
 const API_LABELS: Record<ModelApi, string> = {
@@ -16,11 +16,14 @@ const API_LABELS: Record<ModelApi, string> = {
   "anthropic-messages": "Anthropic Messages",
 };
 const API_VALUES = Object.keys(API_LABELS) as ModelApi[];
-const TEXT_FIELDS = [
-  ["provider-base-url", "Base URL", "base_url"],
-  ["provider-model", "模型 ID", "model"],
-  ["provider-provider", "服务标识（provider）", "provider"],
-] as const;
+const THINKING_LABELS: Record<ModelThinking, string> = { low: "Low", medium: "Medium", high: "High" };
+const THINKING_VALUES = Object.keys(THINKING_LABELS) as ModelThinking[];
+const MAX_TOKENS_LABELS: Record<NonNullable<ModelMaxTokens>, string> = {
+  4096: "4K", 8192: "8K", 16384: "16K", 32768: "32K", 65536: "64K", 131072: "128K",
+};
+const CONTEXT_WINDOW_LABELS: Record<NonNullable<ModelContextWindow>, string> = {
+  65536: "64K", 128000: "128K", 200000: "200K", 262144: "256K", 524288: "512K", 1000000: "1M",
+};
 
 export function ProviderDialog({ onClose }: { onClose: () => void }) {
   const provider = useQuery(providerQueryOptions());
@@ -31,13 +34,16 @@ export function ProviderDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     if (d !== undefined) setForm(providerFormState(d));
-  }, [d?.api, d?.base_url, d?.model, d?.api_key, d?.provider]);
+  }, [d?.api, d?.base_url, d?.model, d?.api_key, d?.provider, d?.thinking, d?.max_tokens, d?.context_window]);
 
   const onErr = (fallback: string) => (err: unknown) => toast.error(err instanceof Error ? err.message : fallback);
   const save = useMutation({ mutationFn: saveProviderConfig, onSuccess: () => toast.success("模型配置已保存"), onError: onErr("模型配置保存失败") });
   const clear = useMutation({
     mutationFn: clearProviderConfig,
-    onSuccess: () => { patch({ api: null, base_url: "", model: "", provider: "", api_key: "" }); toast.success("配置已清除"); },
+    onSuccess: () => {
+      patch({ api: null, base_url: "", model: "", provider: "", api_key: "", thinking: "high", max_tokens: null, context_window: null });
+      toast.success("配置已清除");
+    },
     onError: onErr("配置清除失败"),
   });
   const test = useMutation({
@@ -49,7 +55,16 @@ export function ProviderDialog({ onClose }: { onClose: () => void }) {
   const busy = save.isPending || clear.isPending || test.isPending;
   const formBody = (): ProviderWriteBody | null => {
     try {
-      return parseProviderWriteBody({ api: form.api, base_url: form.base_url.trim(), model: form.model.trim(), api_key: form.api_key, provider: form.provider });
+      return parseProviderWriteBody({
+        api: form.api,
+        base_url: form.base_url.trim(),
+        model: form.model.trim(),
+        api_key: form.api_key,
+        provider: form.provider,
+        thinking: form.thinking,
+        max_tokens: form.max_tokens,
+        context_window: form.context_window,
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "模型配置校验失败");
       return null;
@@ -73,12 +88,6 @@ export function ProviderDialog({ onClose }: { onClose: () => void }) {
                 </SelectContent>
               </Select>
             </div>
-            {TEXT_FIELDS.map(([id, label, key]) => (
-              <div key={id} className="space-y-2">
-                <label htmlFor={id} className="text-sm font-medium">{label}</label>
-                <Input id={id} value={form[key]} onChange={(e) => patch({ [key]: e.target.value })} />
-              </div>
-            ))}
             <div className="space-y-2">
               <label htmlFor="provider-api-key" className="text-sm font-medium">API Key</label>
               <div className="relative">
@@ -88,6 +97,57 @@ export function ProviderDialog({ onClose }: { onClose: () => void }) {
                   className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
                   {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="provider-base-url" className="text-sm font-medium">Base URL</label>
+              <Input id="provider-base-url" value={form.base_url} onChange={(e) => patch({ base_url: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <label htmlFor="provider-model" className="text-sm font-medium">模型 ID</label>
+                <Input id="provider-model" value={form.model} onChange={(e) => patch({ model: e.target.value })} />
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="provider-thinking" className="text-sm font-medium">思考强度</label>
+                <Select value={form.thinking} onValueChange={(v) => patch({ thinking: v as ModelThinking })}>
+                  <SelectTrigger id="provider-thinking" className="w-full" aria-label="思考强度"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {THINKING_VALUES.map((v) => <SelectItem key={v} value={v}>{THINKING_LABELS[v]}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="provider-provider" className="text-sm font-medium">服务标识（可选）</label>
+              <Input id="provider-provider" value={form.provider} onChange={(e) => patch({ provider: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <label htmlFor="provider-max-tokens" className="text-sm font-medium">最大输出 Token</label>
+                <Select
+                  value={form.max_tokens === null ? "auto" : String(form.max_tokens)}
+                  onValueChange={(v) => patch({ max_tokens: v === "auto" ? null : (Number(v) as NonNullable<ModelMaxTokens>) })}
+                >
+                  <SelectTrigger id="provider-max-tokens" className="w-full" aria-label="最大输出 Token"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">自动</SelectItem>
+                    {MAX_TOKENS_PRESETS.map((v) => <SelectItem key={v} value={String(v)}>{MAX_TOKENS_LABELS[v]}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="provider-context-window" className="text-sm font-medium">上下文窗口</label>
+                <Select
+                  value={form.context_window === null ? "auto" : String(form.context_window)}
+                  onValueChange={(v) => patch({ context_window: v === "auto" ? null : (Number(v) as NonNullable<ModelContextWindow>) })}
+                >
+                  <SelectTrigger id="provider-context-window" className="w-full" aria-label="上下文窗口"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">自动</SelectItem>
+                    {CONTEXT_WINDOW_PRESETS.map((v) => <SelectItem key={v} value={String(v)}>{CONTEXT_WINDOW_LABELS[v]}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-3">

@@ -28,7 +28,7 @@ from app.ai.model_capabilities import resolve_model_spec
 from app.ai.overflow import ContextOverflowError
 from app.ai.stream import AssistantResponse, stream
 
-DEFAULT_MAX_OUTPUT_TOKENS, MAX_COMPACTIONS_PER_CALL = 16384, 4
+MAX_COMPACTIONS_PER_CALL = 4
 
 class LoopEvent(TypedDict):
     type: Literal["trace_start", "trace_end", "turn_start", "turn_end", "message_start", "message_update", "message_end", "tool_start", "tool_execution_end", "tool_result", "compaction_start", "compaction_end", "custom_message"]
@@ -94,7 +94,7 @@ async def stream_assistant_response(context: AgentContext, config: AgentLoopConf
     if config.request_budget is None:
         raise RuntimeError("正式运行必须装配共享模型请求预算")
     config.request_budget.ensure_available(recovery=recovery)
-    max_tokens = min(DEFAULT_MAX_OUTPUT_TOKENS, spec.max_tokens)
+    max_tokens = spec.max_tokens
     reserve_tokens = config.compaction.reserve_tokens if config.compaction is not None else 0
     breakdown = estimate_context_breakdown(messages, context_window=spec.context_window, reserve_tokens=reserve_tokens, keep_recent_tokens=0, model=spec.id)
     start_attrs: dict[str, object] = {
@@ -110,7 +110,7 @@ async def stream_assistant_response(context: AgentContext, config: AgentLoopConf
         **({"reserve_tokens": config.compaction.reserve_tokens} if config.compaction is not None else {}),
     }
     async def model_op(model_span: TraceSpan) -> M.AssistantMessage:
-        options: T.StreamOptions = {"api_key": config.model.api_key, "signal": signal, "deadline": config.deadline, "budget": config.request_budget, "recovery": recovery, "run_control": config.run_control, "max_tokens": max_tokens}
+        options: T.StreamOptions = {"api_key": config.model.api_key, "signal": signal, "deadline": config.deadline, "budget": config.request_budget, "recovery": recovery, "run_control": config.run_control, "max_tokens": max_tokens, "reasoning_effort": spec.thinking}
         if (temp := options.get("temperature")) is not None:
             model_span.set_attributes({"temperature": temp})
         if config.observation is not None:

@@ -386,7 +386,7 @@ async def _call_summary(messages: Sequence[M.Message], model: ModelSpec, api_key
         **({"compaction_id": compaction_id} if compaction_id is not None else {}),
     }
     async def summary_op(summary_span: TraceSpan) -> M.AssistantMessage:
-        options: StreamOptions = {"api_key": api_key, "signal": signal, "deadline": deadline, "budget": budget, "recovery": recovery, "run_control": run_control, "max_tokens": max_tokens}
+        options: StreamOptions = {"api_key": api_key, "signal": signal, "deadline": deadline, "budget": budget, "recovery": recovery, "run_control": run_control, "max_tokens": max_tokens, "reasoning_effort": model.thinking}
         if observation is not None:
             options["observation_factory"] = lambda: observation.start_call(kind, compaction_id=compaction_id, span=summary_span)
         ts = time_ns() // 1_000_000

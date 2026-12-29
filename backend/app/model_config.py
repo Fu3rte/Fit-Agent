@@ -11,9 +11,11 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 from app.ai.stream import ADAPTERS
+from app.ai.types import ContextWindowPreset, MaxTokensPreset, ReasoningEffort
 
 DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 MODELS_FILE, AUTH_FILE, JOURNAL_FILE = "models.json", "auth.json", "provider.journal"
@@ -26,12 +28,19 @@ class ModelConfigError(Exception):
 class ModelNotConfigured(Exception):
     pass
 
+def validate_token_bounds(max_tokens: MaxTokensPreset | None, context_window: ContextWindowPreset | None) -> None:
+    if max_tokens is not None and context_window is not None and max_tokens >= context_window:
+        raise ValueError("max_tokens 必须小于 context_window")
+
 class StoredModelSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     api: str
     base_url: str
     model: str
     provider: str
+    thinking: ReasoningEffort = "high"
+    max_tokens: MaxTokensPreset | None = None
+    context_window: ContextWindowPreset | None = None
     @field_validator("api")
     @classmethod
     def registered(cls, v: str) -> str:
@@ -48,6 +57,10 @@ class StoredModelSettings(BaseModel):
         if not v.strip():
             raise ValueError("字段必须包含非空白内容")
         return v
+    @model_validator(mode="after")
+    def check_token_bounds(self):
+        validate_token_bounds(self.max_tokens, self.context_window)
+        return self
 
 class StoredAuth(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -66,6 +79,13 @@ class ModelConfig(BaseModel):
     model: str
     provider: str
     api_key: str = Field(repr=False)
+    thinking: ReasoningEffort = "high"
+    max_tokens: MaxTokensPreset | None = None
+    context_window: ContextWindowPreset | None = None
+    @model_validator(mode="after")
+    def check_token_bounds(self):
+        validate_token_bounds(self.max_tokens, self.context_window)
+        return self
 
 class ProviderStatus(BaseModel):
     api: str | None = None
@@ -73,6 +93,9 @@ class ProviderStatus(BaseModel):
     model: str | None = None
     provider: str | None = None
     api_key: str | None = None
+    thinking: ReasoningEffort = "high"
+    max_tokens: MaxTokensPreset | None = None
+    context_window: ContextWindowPreset | None = None
 
 def validate_http_url(value: str) -> str:
     _HTTP_URL.validate_python(value)
@@ -159,7 +182,7 @@ def _commit_pair(models_text: str | None, auth_text: str | None) -> None:
     _write(journal_path(), None)
 
 def _status(s: StoredModelSettings, api_key: str | None) -> ProviderStatus:
-    return ProviderStatus(api=s.api, base_url=s.base_url, model=s.model, provider=s.provider, api_key=api_key)
+    return ProviderStatus(api=s.api, base_url=s.base_url, model=s.model, provider=s.provider, api_key=api_key, thinking=s.thinking, max_tokens=s.max_tokens, context_window=s.context_window)
 
 def _read_key() -> str | None:
     auth = _load_model(auth_path(), StoredAuth)
@@ -183,10 +206,10 @@ def load_model_config() -> ModelConfig:
             raise ModelNotConfigured("尚未保存模型配置")
         if not (api_key := _read_key()):
             raise ModelNotConfigured("模型凭据缺失")
-        return ModelConfig(api=s.api, base_url=s.base_url, model=s.model, provider=s.provider, api_key=api_key)
+        return ModelConfig(api=s.api, base_url=s.base_url, model=s.model, provider=s.provider, api_key=api_key, thinking=s.thinking, max_tokens=s.max_tokens, context_window=s.context_window)
 
-def save_provider(*, api: str, base_url: str, model: str, provider: str | None, api_key: str) -> ProviderStatus:
-    s = StoredModelSettings(api=api, base_url=base_url, model=model, provider=effective_provider(api, provider))
+def save_provider(*, api: str, base_url: str, model: str, provider: str | None, api_key: str, thinking: ReasoningEffort = "high", max_tokens: MaxTokensPreset | None = None, context_window: ContextWindowPreset | None = None) -> ProviderStatus:
+    s = StoredModelSettings(api=api, base_url=base_url, model=model, provider=effective_provider(api, provider), thinking=thinking, max_tokens=max_tokens, context_window=context_window)
     auth = StoredAuth(api_key=api_key)
     with _LOCK:
         _recover()

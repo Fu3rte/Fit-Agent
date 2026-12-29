@@ -102,7 +102,7 @@ try {
   const sessionId = seeded.session;
   traffic.length = 0;
 
-  assert.deepEqual(await api.getProvider(), { api: null, base_url: null, model: null, api_key: null, provider: null });
+  assert.deepEqual(await api.getProvider(), { api: null, base_url: null, model: null, api_key: null, provider: null, thinking: "high", max_tokens: null, context_window: null });
   const profileBefore = await api.getProfile();
   const workoutsBefore = await api.listWorkouts({});
   const initial = await api.readSessionHistory(sessionId);

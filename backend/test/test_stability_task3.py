@@ -26,9 +26,7 @@ from pydantic import BaseModel, TypeAdapter
 
 import app.agent.governance as governance
 import app.agent.telemetry as telemetry
-import app.agent.tool as tool_module
-import app.ai.api.openai_completions as openai_completions
-import app.ai.stream as ai_stream
+import app.ai.types as ai_types
 import app.infrastructure.persistence.sqlite.database as database_module
 from app.agent.events import AgentEvent
 from app.agent.tool import AgentTool, AgentToolResult
@@ -551,7 +549,7 @@ def test_output_too_large_http_fails_and_keeps_run_record() -> None:
 
 
 def _patch_short_cooperative(monkeypatch) -> None:
-    for mod in (coordination_module, governance, tool_module):
+    for mod in (coordination_module, governance):
         monkeypatch.setattr(mod, "CANCEL_COOPERATIVE_WAIT_SECONDS", 0.2)
 
 
@@ -663,8 +661,7 @@ def test_http_tool_timeout_is_persisted(monkeypatch) -> None:
 
 def test_http_model_timeout_is_persisted(monkeypatch) -> None:
     timeouts = ModelTimeouts(first_increment_seconds=0.2)
-    monkeypatch.setattr(openai_completions, "DEFAULT_MODEL_TIMEOUTS", timeouts)
-    monkeypatch.setattr(ai_stream, "DEFAULT_MODEL_TIMEOUTS", timeouts)
+    monkeypatch.setattr(ai_types, "DEFAULT_MODEL_TIMEOUTS", timeouts)
     model = ModelServer("stall")
     with model, running_app(model, TMP_ROOT) as (http, db_path):
         session_id = str(uuid4())

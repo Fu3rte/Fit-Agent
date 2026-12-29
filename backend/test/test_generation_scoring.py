@@ -284,10 +284,10 @@ def test_judge_config_uses_saved_model_snapshot(tmp_path, monkeypatch):
     from app import model_config
 
     monkeypatch.setattr(model_config, "DATA_ROOT", tmp_path)
-    model_config.save_provider(api="openai-completions", base_url="https://example.invalid/v1", model="test-model", provider="test-provider", api_key="test-key")
+    model_config.save_provider(api="openai-completions", base_url="https://example.invalid/v1", model="test-model", provider="test-provider", api_key="test-key", thinking="medium")
     saved = model_config.load_model_config()
     judge = JudgeConfig.from_model_config(saved)
-    assert (judge.api, judge.provider, judge.model, judge.base_url, judge.api_key) == (saved.api, saved.provider, saved.model, saved.base_url, saved.api_key)
+    assert (judge.api, judge.provider, judge.model, judge.base_url, judge.api_key, judge.thinking) == (saved.api, saved.provider, saved.model, saved.base_url, saved.api_key, saved.thinking)
     model_config.save_provider(api="anthropic-messages", base_url="https://example.invalid/v1", model="test-model", provider="test-provider", api_key="test-key")
     with pytest.raises(InvalidJudgeConfig, match="不支持协议"):
         JudgeConfig.from_model_config(model_config.load_model_config())
@@ -1043,10 +1043,63 @@ async def test_cancellation_preserves_attempt_evidence(monkeypatch):
 
 
 def test_integration_sample_uses_real_catalog_identity():
-    from test import check_generation_scoring_integration as integration
+    from app.application.business.catalog import Catalog
 
-    item = integration.build_checkpoint()
-    identity = integration.verify_catalog_sample(item)
+    exercise = Catalog.load().get("0001")
+    if exercise is None:
+        raise RuntimeError("真实动作目录缺少样例 0001")
+    message = f"动作目录里的 {exercise.name} 使用什么器械？"
+    answer = f"{exercise.name} 使用 {exercise.equipment}。"
+    tool_fact = (
+        f"动作 {exercise.id} 是 {exercise.name}，"
+        f"器械：{exercise.equipment}，目标肌群：{exercise.target}。"
+    )
+    item = GenerationCheckpoint(
+        checkpoint=EvidenceLink(
+            run_id="generation-scoring-integration",
+            scenario_id="s-generation-integration",
+            event_id="msg-1",
+            checkpoint_id="cp-1",
+        ),
+        user_input=UserInputEvidence(message=message),
+        answer=AnswerEvidence(visible_text=answer),
+        model_input=ModelInputContext(
+            items=[
+                ContextItem(source="system_prompt", content="你是训练助手。", fact_origin="system"),
+                ContextItem(source="user_message", content=message, fact_origin="user"),
+                ContextItem(
+                    source="tool_result",
+                    content=tool_fact,
+                    fact_origin="tool",
+                    tool_call_id="call-1",
+                    tool_name="search_exercises",
+                ),
+            ]
+        ),
+        reference=GenerationReference(answer=answer),
+        applicability=[
+            MetricApplicability(metric="faithfulness", applicable=True),
+            MetricApplicability(metric="factual_correctness", applicable=True),
+        ],
+    )
+
+    tool_items = [i for i in item.model_input.items if i.fact_origin == "tool"]
+    if len(tool_items) != 1:
+        raise RuntimeError("集成样例必须包含一条工具事实")
+    for value in (exercise.id, exercise.name, exercise.equipment, exercise.target):
+        if value not in tool_items[0].content:
+            raise RuntimeError(f"工具事实缺少真实目录字段: {value}")
+    if exercise.equipment not in item.answer.visible_text:
+        raise RuntimeError("回答与真实目录器械不一致")
+    if item.reference is None or exercise.equipment not in item.reference.answer:
+        raise RuntimeError("reference 与真实目录器械不一致")
+
+    identity = {
+        "id": exercise.id,
+        "name": exercise.name,
+        "equipment": exercise.equipment,
+        "target": exercise.target,
+    }
     assert identity == {
         "id": "0001",
         "name": "3/4仰卧起坐",

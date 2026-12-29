@@ -1744,10 +1744,19 @@ export interface components {
             api_key: string | null;
             /** Base Url */
             base_url: string | null;
+            /** Context Window */
+            context_window: (65536 | 128000 | 200000 | 262144 | 524288 | 1000000) | null;
+            /** Max Tokens */
+            max_tokens: (4096 | 8192 | 16384 | 32768 | 65536 | 131072) | null;
             /** Model */
             model: string | null;
             /** Provider */
             provider: string | null;
+            /**
+             * Thinking
+             * @enum {string}
+             */
+            thinking: "low" | "medium" | "high";
         };
         /** ProviderTestResponse */
         ProviderTestResponse: {
@@ -1766,6 +1775,10 @@ export interface components {
             api_key: string;
             /** Base Url */
             base_url: string;
+            /** Context Window */
+            context_window?: (65536 | 128000 | 200000 | 262144 | 524288 | 1000000) | null;
+            /** Max Tokens */
+            max_tokens?: (4096 | 8192 | 16384 | 32768 | 65536 | 131072) | null;
             /** Model */
             model: string;
             /**
@@ -1773,6 +1786,12 @@ export interface components {
              * @default
              */
             provider?: string;
+            /**
+             * Thinking
+             * @default high
+             * @enum {string}
+             */
+            thinking?: "low" | "medium" | "high";
         };
         /** PublicAssistantMessage */
         PublicAssistantMessage: {

@@ -82,20 +82,30 @@ try {
   await checkProvider({ business, provider, manager, queryClient, queryKey });
   assert.equal(requests.length, 0, "无配置时发送、编辑与重新生成不发起请求");
 
-  const empty = { api: null, base_url: null, model: null, api_key: null, provider: null };
+  const empty = { api: null, base_url: null, model: null, api_key: null, provider: null, thinking: "high", max_tokens: null, context_window: null };
   assert.deepEqual(await api.getProvider(), empty);
   const body = business.parseProviderWriteBody({
     api: "openai-completions", base_url: "http://127.0.0.1:11434/v1",
-    model: "vendor/model-name", api_key: "sk-integration-2b7d", provider: "  stepfun  ",
+    model: "vendor/model-name", api_key: "sk-integration-2b7d", provider: "  stepfun  ", thinking: "medium",
+    max_tokens: 32768, context_window: 262144,
   });
   const saved = await provider.saveProviderConfig(body);
-  assert.deepEqual(saved, { ...body, provider: "stepfun" });
+  assert.deepEqual(saved, { ...body, provider: "stepfun", thinking: "medium", max_tokens: 32768, context_window: 262144 });
   assert.deepEqual(queryClient.getQueryData(queryKey), saved);
   assert.deepEqual(provider.providerFormState(saved), saved);
   assert.deepEqual(JSON.parse(requests.at(-1).body), body);
-  const defaulted = await provider.saveProviderConfig({ ...body, provider: undefined });
+  const autoReset = await provider.saveProviderConfig({ ...body, max_tokens: null, context_window: null });
+  assert.equal(autoReset.max_tokens, null);
+  assert.equal(autoReset.context_window, null);
+  const defaulted = await provider.saveProviderConfig({ ...body, provider: undefined, thinking: undefined, max_tokens: undefined, context_window: undefined });
   assert.equal(defaulted.provider, body.api);
+  assert.equal(defaulted.thinking, "high");
+  assert.equal(defaulted.max_tokens, null);
+  assert.equal(defaulted.context_window, null);
   assert.equal("provider" in JSON.parse(requests.at(-1).body), false);
+  assert.equal("thinking" in JSON.parse(requests.at(-1).body), false);
+  assert.equal("max_tokens" in JSON.parse(requests.at(-1).body), false);
+  assert.equal("context_window" in JSON.parse(requests.at(-1).body), false);
   for (const invalid of [
     { ...body, api_key: "" }, { ...body, model: " " }, { ...body, api: "openai_compatible" },
     { ...body, base_url: "127.0.0.1:11434/v1" }, { ...body, provider: null }, { ...body, provider: 1 }, { ...body, extra: true },

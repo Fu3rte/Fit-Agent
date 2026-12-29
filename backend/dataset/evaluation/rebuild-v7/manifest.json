@@ -52,11 +52,11 @@
     },
     "queries": {
       "path": "queries.jsonl",
-      "sha256": "18e8f4b0617d862048dbe2c45ff47878a92ee99d1cf699e8aa6c7f5b1b237fd5"
+      "sha256": "e9d101e2752bf89b862cc3212beadc3ef73c7df2a306292f70aca464ff4932d7"
     },
     "qrels": {
       "path": "qrels.jsonl",
-      "sha256": "a8dddf7b06bc8a0958bd93885bead1375ade47c6a90243bd31ea7016b90be902"
+      "sha256": "65cf2caddcd57862a8e24e9fd67b0e80bb65d283a20a5794a015400e968d6ab7"
     },
     "scenarios": {
       "path": "scenarios.jsonl",
@@ -143,6 +143,6 @@
     "reviewed_at": "2026-11-18T00:00:00Z",
     "comment": "用户授权派生 rebuild-v7，Worker 审阅",
     "decision_ref": "optimization/evaluation-rebuild-v7-provenance.md#授权与审阅",
-    "content_sha256": "96ab0c75b2003e49cdfeed6766f478fd9a73d1c095902161ed700904e30533f6"
+    "content_sha256": "044eeac7723cc40333946ef3a41b7b91e79f899818fc20d22a33bff1d6249651"
   }
 }

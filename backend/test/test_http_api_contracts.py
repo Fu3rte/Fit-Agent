@@ -12,6 +12,7 @@ from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
 from app.agent.tool import CredentialDetectedError
+from app.ai.types import CONTEXT_WINDOW_PRESETS, MAX_TOKENS_PRESETS
 from app.application.session.credentials import CredentialFilter
 from app.domain.session.models import SessionRun
 from app.interfaces.http import app
@@ -86,8 +87,36 @@ def test_request_contracts_preserve_validation():
         model="model", api_key="key",
     )
     assert body.provider == ""
+    assert body.thinking == "high"
+    assert body.max_tokens is None
+    assert body.context_window is None
+    for level in ("low", "medium", "high"):
+        assert ProviderWriteBody(**{**body.model_dump(), "thinking": level}).thinking == level
+    for invalid_thinking in ("none", "max", None, 1):
+        with pytest.raises(ValidationError):
+            ProviderWriteBody(**{**body.model_dump(), "thinking": invalid_thinking})
+    for max_tokens, context_window in ((65536, 65536), (131072, 65536), (131072, 128000)):
+        with pytest.raises(ValidationError, match="max_tokens 必须小于 context_window"):
+            ProviderWriteBody(**{**body.model_dump(), "max_tokens": max_tokens, "context_window": context_window})
+    for field, bad_value in (("max_tokens", 1000), ("max_tokens", "65536"), ("max_tokens", True), ("context_window", 32768), ("context_window", "65536"), ("context_window", True)):
+        with pytest.raises(ValidationError):
+            ProviderWriteBody(**{**body.model_dump(), field: bad_value})
     with pytest.raises(ValidationError):
         ProviderWriteBody(**{**body.model_dump(), "api_key": " "})
+    schemas = app.openapi()["components"]["schemas"]
+    assert "thinking" in schemas["ProviderStatusResponse"]["required"]
+    assert "max_tokens" in schemas["ProviderStatusResponse"]["required"]
+    assert "context_window" in schemas["ProviderStatusResponse"]["required"]
+    for name in ("ProviderWriteBody", "ProviderStatusResponse"):
+        assert schemas[name]["properties"]["thinking"]["enum"] == ["low", "medium", "high"]
+        assert schemas[name]["properties"]["max_tokens"]["anyOf"] == [
+            {"enum": list(MAX_TOKENS_PRESETS), "type": "integer"},
+            {"type": "null"},
+        ]
+        assert schemas[name]["properties"]["context_window"]["anyOf"] == [
+            {"enum": list(CONTEXT_WINDOW_PRESETS), "type": "integer"},
+            {"type": "null"},
+        ]
 
 
 def test_all_json_routes_declare_nonempty_response_schema():

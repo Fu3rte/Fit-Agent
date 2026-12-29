@@ -35,5 +35,14 @@ async def delete_provider():
 
 @router.post("/api/provider/test", response_model=ProviderTestResponse)
 async def test_provider(payload: ProviderWriteBody):
-    result = await run_diagnostic(api=payload.api, base_url=payload.base_url, model=payload.model, provider=effective_provider(payload.api, payload.provider), api_key=payload.api_key)
+    result = await run_diagnostic(
+        api=payload.api,
+        base_url=payload.base_url,
+        model=payload.model,
+        provider=effective_provider(payload.api, payload.provider),
+        api_key=payload.api_key,
+        thinking=payload.thinking,
+        max_tokens=payload.max_tokens,
+        context_window=payload.context_window,
+    )
     return JSONResponse(result, headers=NO_STORE)

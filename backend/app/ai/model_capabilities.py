@@ -10,7 +10,7 @@ from app.model_config import ModelConfig
 
 DATA_ROOT = Path(__file__).resolve().parent / "data"
 MODELS_FILE, ENDPOINTS_FILE = "models.json", "endpoints.json"
-DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS = 128000, 16384
+DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS = 128000, 65536
 
 class CapabilityCatalogError(Exception):
     pass
@@ -64,5 +64,7 @@ def resolve_model_spec(config: ModelConfig) -> ModelSpec:
     cap = resolve_capabilities(load_capability_catalog(), config.api, config.base_url, config.model)
     return ModelSpec(
         api=config.api, provider=config.provider, id=config.model, base_url=config.base_url,
-        context_window=cap.context_window, max_tokens=cap.max_tokens,
+        context_window=config.context_window if config.context_window is not None else cap.context_window,
+        max_tokens=config.max_tokens if config.max_tokens is not None else cap.max_tokens,
+        thinking=config.thinking,
     )

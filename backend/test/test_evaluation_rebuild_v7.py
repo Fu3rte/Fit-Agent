@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import shutil
 import sys
@@ -77,7 +78,9 @@ def test_langfuse_cli_defaults_use_rebuild_v7(monkeypatch):
 def test_rebuild_v7_inherits_frozen_retrieval_and_quotas(dataset):
     parent = DATA / "rebuild-v6"
     for name in ("corpus.jsonl", "queries.jsonl", "qrels.jsonl"):
-        assert (dataset.version_dir / name).read_bytes() == (parent / name).read_bytes()
+        v7_rows = [json.loads(line) for line in (dataset.version_dir / name).read_text(encoding="utf-8").splitlines() if line.strip()]
+        v6_rows = [json.loads(line) for line in (parent / name).read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert v7_rows == v6_rows
     for asset in dataset.manifest["assets"]:
         assert (dataset.version_dir / asset["path"]).read_bytes() == (parent / asset["path"]).read_bytes()
     assert dataset.version == "rebuild-v7"
@@ -87,6 +90,14 @@ def test_rebuild_v7_inherits_frozen_retrieval_and_quotas(dataset):
     assert dataset.manifest["quotas"]["scenario_categories"] == REBUILD_V3_SCENARIO_CATEGORIES
     assert scenario_baseline("rebuild-v7") == (40, REBUILD_V3_SCENARIO_CATEGORIES)
     assert load_for_evaluation(dataset.version_dir).review["ready"] is True
+
+
+def test_rebuild_v7_manifest_hashes_match_lf_disk_bytes(dataset):
+    for entry in dataset.manifest["files"].values():
+        raw = (dataset.version_dir / entry["path"]).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == entry["sha256"]
+        assert b"\r" not in raw
+    assert b"\r" not in (dataset.version_dir / "manifest.json").read_bytes()
 
 
 def test_rebuild_v7_profile_schema_is_five_keys(dataset):

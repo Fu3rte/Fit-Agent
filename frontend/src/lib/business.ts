@@ -1,6 +1,6 @@
 import type {
   AttachmentInputWire, ConfirmationBusinessKindWire, ConfirmationErrorWire,
-  ConfirmationSaveResultWire, CurrentPlanWire, ModelApi, PendingProposalReferenceWire,
+  ConfirmationSaveResultWire, CurrentPlanWire, ModelApi, ModelContextWindow, ModelMaxTokens, ModelThinking, PendingProposalReferenceWire,
   PlanAdjustmentProposalWire, PlanBusinessErrorWire, PlanContentWire, PlanDayWire,
   PlanExerciseWire, PlanGetArgumentsWire, PlanImportArgumentsWire, PlanImportProposalWire,
   PlanListWire, PlanProposalArgumentsWire, PlanProposalWire, PlanRecordWire,
@@ -402,9 +402,22 @@ export function parseAttachmentInputWire(v: unknown): AttachmentInputWire {
 }
 
 const MODEL_APIS = ["openai-completions", "anthropic-messages"] as const;
-const PROVIDER_FIELDS = ["api", "base_url", "model", "api_key", "provider"] as const;
+const THINKING_LEVELS = ["low", "medium", "high"] as const;
+export const MAX_TOKENS_PRESETS = [4096, 8192, 16384, 32768, 65536, 131072] as const;
+export const CONTEXT_WINDOW_PRESETS = [65536, 128000, 200000, 262144, 524288, 1000000] as const;
+const PROVIDER_FIELDS = ["api", "base_url", "model", "api_key", "provider", "thinking", "max_tokens", "context_window"] as const;
 const PROVIDER_REQUIRED_FIELDS = ["api", "base_url", "model", "api_key"] as const;
 const requireModelApi = (v: unknown, f: string): ModelApi => requireEnum(v, MODEL_APIS, f);
+const requireModelThinking = (v: unknown, f: string): ModelThinking => requireEnum(v, THINKING_LEVELS, f);
+const requireIntPreset = <T extends number>(v: unknown, allowed: readonly T[], f: string): T =>
+  typeof v === "number" && Number.isSafeInteger(v) && (allowed as readonly number[]).includes(v) ? (v as T) : fail(`${f} 无效。`);
+const nullableMaxTokens = (v: unknown, f: string): ModelMaxTokens =>
+  v === null ? null : requireIntPreset(v, MAX_TOKENS_PRESETS, f);
+const nullableContextWindow = (v: unknown, f: string): ModelContextWindow =>
+  v === null ? null : requireIntPreset(v, CONTEXT_WINDOW_PRESETS, f);
+function assertTokenBounds(maxTokens: ModelMaxTokens, contextWindow: ModelContextWindow): void {
+  if (maxTokens !== null && contextWindow !== null && maxTokens >= contextWindow) fail("最大输出 Token 必须小于上下文窗口");
+}
 function requireHttpUrl(v: unknown, f: string): string {
   const text = requireNonBlank(v, f);
   let url: URL;
@@ -413,9 +426,14 @@ function requireHttpUrl(v: unknown, f: string): string {
 }
 export const parseProviderStatus = (body: unknown): ProviderStatusWire => {
   const r = obj(body, PROVIDER_FIELDS, "模型配置响应");
+  const max_tokens = nullableMaxTokens(r.max_tokens, "max_tokens");
+  const context_window = nullableContextWindow(r.context_window, "context_window");
+  assertTokenBounds(max_tokens, context_window);
   return {
     api: nullable(r.api, requireModelApi, "api"), base_url: nullable(r.base_url, requireHttpUrl, "base_url"),
     model: nullableNonBlank(r.model, "model"), api_key: nullableNonBlank(r.api_key, "api_key"), provider: nullableNonBlank(r.provider, "provider"),
+    thinking: requireModelThinking(r.thinking, "思考强度"),
+    max_tokens, context_window,
   };
 };
 export function parseProviderWriteBody(v: unknown): ProviderWriteBody {
@@ -427,10 +445,17 @@ export function parseProviderWriteBody(v: unknown): ProviderWriteBody {
     if (typeof v.provider !== "string") fail("服务标识 无效。");
     provider = v.provider.trim() || undefined;
   }
+  const thinking = v.thinking === undefined ? undefined : requireModelThinking(v.thinking, "思考强度");
+  const max_tokens = v.max_tokens === undefined ? undefined : nullableMaxTokens(v.max_tokens, "最大输出 Token");
+  const context_window = v.context_window === undefined ? undefined : nullableContextWindow(v.context_window, "上下文窗口");
+  assertTokenBounds(max_tokens ?? null, context_window ?? null);
   return {
     api: requireModelApi(v.api, "协议"), base_url: requireHttpUrl(v.base_url, "Base URL"),
     model: requireNonBlank(v.model, "模型 ID"), api_key: requireNonBlank(v.api_key, "API Key"),
     ...(provider === undefined ? {} : { provider }),
+    ...(thinking === undefined ? {} : { thinking }),
+    ...(max_tokens === undefined ? {} : { max_tokens }),
+    ...(context_window === undefined ? {} : { context_window }),
   };
 }
 export const parseProviderTest = (body: unknown): ProviderTestWire => {

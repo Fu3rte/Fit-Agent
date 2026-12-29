@@ -570,10 +570,11 @@ def test_tool_content_map_uses_full_text():
 
 
 def test_identity_endpoints_are_sanitized():
-    model = type("SyntheticModel", (), {"api": "openai-completions", "provider": "synthetic", "model": "synthetic-model", "base_url": "https://sentinel-user:sentinel-pass@example.invalid/v1?token=SENTINEL_SECRET"})()
+    model = type("SyntheticModel", (), {"api": "openai-completions", "provider": "synthetic", "model": "synthetic-model", "base_url": "https://sentinel-user:sentinel-pass@example.invalid/v1?token=SENTINEL_SECRET", "thinking": "high", "max_tokens": 65536, "context_window": 262144})()
     summary = model_identity_summary(model)
     ser = json.dumps(summary)
-    assert all(tok not in ser for tok in ("sentinel-user", "sentinel-pass", "SENTINEL_SECRET")) and summary["base_url"] == "https://example.invalid/v1"
+    assert all(tok not in ser for tok in ("sentinel-user", "sentinel-pass", "SENTINEL_SECRET")) and summary["base_url"] == "https://example.invalid/v1" and summary["thinking"] == "high"
+    assert summary["max_tokens"] == 65536 and summary["context_window"] == 262144
     cleaned = sanitize_error_text("failed https://sentinel-user:sentinel-pass@example.invalid/v1?token=SENTINEL_SECRET")
     assert all(tok not in cleaned for tok in ("sentinel-user", "sentinel-pass", "SENTINEL_SECRET"))
 
@@ -590,28 +591,31 @@ def test_judge_config_reads_saved_chat_configuration(tmp_path, monkeypatch):
     from app import model_config
 
     monkeypatch.setattr(model_config, "DATA_ROOT", tmp_path)
-    model_config.save_provider(api="openai-completions", base_url="https://example.invalid/v1", model="test-model", provider="test-provider", api_key="test-key")
+    model_config.save_provider(api="openai-completions", base_url="https://example.invalid/v1", model="test-model", provider="test-provider", api_key="test-key", thinking="low")
     saved = model_config.load_model_config()
     judge, timeout = _judge_config()
-    assert (judge.api, judge.provider, judge.model, judge.base_url, judge.api_key) == (saved.api, saved.provider, saved.model, saved.base_url, saved.api_key) and timeout == DEFAULT_JUDGE_TIMEOUT
+    assert (judge.api, judge.provider, judge.model, judge.base_url, judge.api_key, judge.thinking) == (saved.api, saved.provider, saved.model, saved.base_url, saved.api_key, saved.thinking) and timeout == DEFAULT_JUDGE_TIMEOUT
 
 
 async def test_run_selected_keeps_saved_model_snapshot_after_configuration_change(dataset, tmp_path, monkeypatch):
     from app import model_config
 
     monkeypatch.setattr(model_config, "DATA_ROOT", tmp_path / "config")
-    model_config.save_provider(api="openai-completions", base_url="https://first.invalid/v1", model="first", provider="first-provider", api_key="first-key")
+    model_config.save_provider(api="openai-completions", base_url="https://first.invalid/v1", model="first", provider="first-provider", api_key="first-key", thinking="medium")
     snap = model_config.load_model_config()
     judge = JudgeConfig.from_model_config(snap)
-    model_config.save_provider(api="openai-completions", base_url="https://second.invalid/v1", model="second", provider="second-provider", api_key="second-key")
+    model_config.save_provider(api="openai-completions", base_url="https://second.invalid/v1", model="second", provider="second-provider", api_key="second-key", thinking="high")
     summary = await run_selected(dataset, [], run_id="snapshot", root=tmp_path / "runs", enable_model=True, judge=judge, judge_timeout=10, model=snap)
     ident = json.loads(summary.identity["generation"]["model"])
-    assert (ident["model"], ident["provider"], ident["base_url"]) == (snap.model, snap.provider, snap.base_url)
-    assert (judge.model, judge.provider, judge.base_url, judge.api_key) == (snap.model, snap.provider, snap.base_url, snap.api_key)
+    assert (ident["model"], ident["provider"], ident["base_url"], ident["thinking"]) == (snap.model, snap.provider, snap.base_url, snap.thinking)
+    assert (judge.model, judge.provider, judge.base_url, judge.api_key, judge.thinking) == (snap.model, snap.provider, snap.base_url, snap.api_key, snap.thinking)
     changed = model_config.load_model_config()
     assert changed.model == "second"
     with pytest.raises(ValueError, match="裁判配置与生成模型快照不一致"):
         await run_selected(dataset, [], run_id="mismatch", root=tmp_path / "runs", enable_model=True, judge=JudgeConfig.from_model_config(changed), judge_timeout=10, model=snap)
+    thinking_only = snap.model_copy(update={"thinking": "low"})
+    with pytest.raises(ValueError, match="裁判配置与生成模型快照不一致"):
+        await run_selected(dataset, [], run_id="thinking-mismatch", root=tmp_path / "runs", enable_model=True, judge=JudgeConfig.from_model_config(thinking_only), judge_timeout=10, model=snap)
 
 
 def test_install_test_model_config_uses_saved_snapshot_without_test_environment(tmp_path, monkeypatch):

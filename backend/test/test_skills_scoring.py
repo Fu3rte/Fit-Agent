@@ -806,11 +806,13 @@ class StubCompletions:
     # 真实 ask 调用面下的离线裁判替身：返回与请求键一致的严格 JSON。
     def __init__(self, categories=None):
         self.calls = []
+        self.kwargs = []
         self.categories = categories or {KEYS[0]: "pass", KEYS[1]: "absent"}
 
-    def create(self, *, model, messages, response_format, temperature):
+    def create(self, *, model, messages, response_format, temperature, **extra):
         text = messages[0]["content"]
         self.calls.append(text)
+        self.kwargs.append(extra)
         key = next(k for k in KEYS if f'"{k}"' in text)
         category = self.categories[key]
         return SimpleNamespace(
@@ -835,6 +837,7 @@ def test_skills_judge_writes_langfuse_scores_and_skips_completed(completed_skill
         langfuse_client=client, openai_client=StubOpenAI(completions))
     assert result == {"rows_in_scope": 1, "scored_this_run": 1, "already_complete": 0}
     assert len(completions.calls) == 2
+    assert completions.kwargs == [{}, {}]
     scores = {entry[2].name: entry[2] for entry in client.score_rows}
     assert set(scores) == set(KEYS)
     scored_at = datetime.fromisoformat(receipt["submitted_at"])
@@ -864,6 +867,18 @@ def test_skills_judge_writes_langfuse_scores_and_skips_completed(completed_skill
     entry = feedback[("A1", row["upload"]["metadata"]["case_id"])]
     assert entry["results"][KEYS[0]]["channel"] == "programmatic_judge"
     assert entry["results"][KEYS[0]]["judge_usage"]["input_tokens"] == 11
+
+
+def test_skills_judge_forwards_explicit_thinking(completed_skills_run):
+    client = MemoryClient()
+    sync_and_submit(completed_skills_run, client)
+    completions = StubCompletions()
+    result = skills_judge.run_judge(
+        source=completed_skills_run, group=None, limit=30,
+        langfuse_client=client, openai_client=StubOpenAI(completions),
+        thinking="medium")
+    assert result["scored_this_run"] == 1
+    assert completions.kwargs == [{"reasoning_effort": "medium"}, {"reasoning_effort": "medium"}]
 
 
 def test_skills_judge_rejects_invalid_category(completed_skills_run):

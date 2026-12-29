@@ -131,4 +131,72 @@ assert.equal(browse.describeWorkoutContent({ exercises: [oneKnownSet, noSet, noS
 assert.equal(browse.describeWorkoutContent({ exercises: [noSet, noSet], notes: null }), "2 个动作 · 组数未知");
 assert.equal(browse.describeWorkoutContent({ exercises: [payload.exercises[0], oneKnownSet], notes: null }), "2 个动作 · 3 组");
 
+// 日历月份计算、范围边界与选中日期逻辑
+assert.deepEqual(browse.monthParts("2026-11"), { year: 2026, month: 11 });
+assert.equal(browse.shiftMonth("2026-01", -1), "2025-12");
+assert.equal(browse.shiftMonth("2026-12", 1), "2027-01");
+assert.equal(browse.shiftMonth("2026-03", -15), "2024-12");
+assert.deepEqual(browse.monthDateRange("2024-02"), { date_from: "2024-02-01", date_to: "2024-02-29" });
+assert.deepEqual(browse.monthDateRange("2025-02"), { date_from: "2025-02-01", date_to: "2025-02-28" });
+assert.deepEqual(browse.monthDateRange("2026-11"), { date_from: "2026-11-01", date_to: "2026-11-30" });
+
+// 2026-11-01 是周日 -> 周一起点前导 6 个空白，共 36 格
+const novGrid = browse.buildMonthGrid("2026-11");
+assert.equal(novGrid.slice(0, 6).every((c) => c === null), true);
+assert.equal(novGrid[6], "2026-11-01");
+assert.equal(novGrid.at(-1), "2026-11-30");
+assert.equal(novGrid.length, 36);
+// 2026-06-01 是周一 -> 无前导空白，共 30 格
+const junGrid = browse.buildMonthGrid("2026-06");
+assert.equal(junGrid[0], "2026-06-01");
+assert.equal(junGrid.length, 30);
+
+assert.deepEqual(
+  browse.computeMonthBounds("2026-01-05", "2026-06-20", "2026-12"),
+  { min: "2026-01", max: "2026-12", initial: "2026-06" },
+);
+assert.deepEqual(
+  browse.computeMonthBounds("2026-03-01", "2027-02-10", "2026-12"),
+  { min: "2026-03", max: "2027-02", initial: "2027-02" },
+);
+assert.deepEqual(
+  browse.computeMonthBounds(null, null, "2026-12"),
+  { min: "2026-12", max: "2026-12", initial: "2026-12" },
+);
+assert.equal(browse.clampMonth("2025-12", "2026-01", "2026-12"), "2026-01");
+assert.equal(browse.clampMonth("2027-01", "2026-01", "2026-12"), "2026-12");
+assert.equal(browse.clampMonth("2026-05", "2026-01", "2026-12"), "2026-05");
+
+const sameDayA = { ...record, id: u(70), performed_on: "2026-06-10" };
+const sameDayB = { ...record, id: u(71), performed_on: "2026-06-10" };
+const earlierJun = { ...record, id: u(72), performed_on: "2026-06-02" };
+const otherMonth = { ...record, id: u(73), performed_on: "2026-05-29" };
+const monthItems = [sameDayA, sameDayB, earlierJun, otherMonth];
+const grouped = browse.groupRecordsByDate(monthItems);
+assert.equal(grouped.get("2026-06-10").length, 2);
+assert.equal(grouped.get("2026-06-02").length, 1);
+
+assert.equal(browse.latestDateInMonth(monthItems, "2026-06"), "2026-06-10");
+assert.equal(browse.latestDateInMonth(monthItems, "2026-07"), null);
+assert.equal(browse.resolveSelectedDate(monthItems, null, "2026-06"), "2026-06-10");
+assert.equal(browse.resolveSelectedDate(monthItems, "2026-06-02", "2026-06"), "2026-06-02");
+assert.equal(browse.resolveSelectedDate(monthItems, "2026-06-25", "2026-06"), "2026-06-10");
+assert.equal(browse.resolveSelectedDate(monthItems, "2026-05-29", "2026-06"), "2026-06-10");
+assert.equal(browse.resolveSelectedDate(monthItems, "2026-07-01", "2026-07"), null);
+
+assert.equal(browse.formatDayLabel("2026-06-03"), "6 月 3 日");
+assert.equal(browse.weekdayCN("2026-11-01"), "周日");
+assert.equal(browse.weekdayCN("2026-06-01"), "周一");
+assert.equal(
+  browse.describeDayRecords("2026-06-02", [{ ...record, content: { exercises: [oneKnownSet], notes: null } }]),
+  "周二 · 1 个动作 · 1 组",
+);
+assert.equal(
+  browse.describeDayRecords("2026-06-10", [
+    { ...sameDayA, content: { exercises: [oneKnownSet], notes: null } },
+    { ...sameDayB, content: { exercises: [oneKnownSet, noSet], notes: null } },
+  ]),
+  "周三 · 2 条记录 · 3 个动作 · 已知 2 组 · 1 个动作组数未知",
+);
+
 console.log("PASS: 训练记录待确认快照完整对象展示、实时与历史一致、未知值保持 null、协议异常就地报错、日期筛选边界与列表选中保持有效");

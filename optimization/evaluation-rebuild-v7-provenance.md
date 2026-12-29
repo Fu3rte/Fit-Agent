@@ -25,6 +25,6 @@
 
 ## 继承与摘要
 
-检索语料、查询、qrels 与全部附件和 rebuild-v6 字节一致，共 40 个场景，沿用 rebuild-v3 至 v6 的场景类别配额。各场景保留 `reviewer="Worker"`、`reviewer_type="assistant"`，决定引用统一为 `optimization/evaluation-rebuild-v7-provenance.md#授权与审阅`。
+检索语料、查询、qrels 与全部附件继承自 rebuild-v6（附件字节一致，JSONL 按解析后的记录一致），共 40 个场景，沿用 rebuild-v3 至 v6 的场景类别配额。v7 `manifest.files` 的文件 sha256 绑定 LF 规范化字节（与 git blob 一致），继承一致性按解析后的 JSON 内容核对。各场景保留 `reviewer="Worker"`、`reviewer_type="assistant"`，决定引用统一为 `optimization/evaluation-rebuild-v7-provenance.md#授权与审阅`。
 
 所有场景摘要由 `evaluation.dataset.scenario_digest` 重算，发布摘要由 `evaluation.dataset.release_digest` 计算。

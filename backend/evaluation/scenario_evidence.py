@@ -500,7 +500,15 @@ def parse_timestamp(value: str) -> int:
 def event_target_for(event: dict) -> EventTarget | None:
     return None if (t := event.get("target")) is None else EventTarget(business_kind=t["business_kind"], proposal_ref=t["proposal_ref"], display_ref=t["display_ref"], confirmation_ref=t["confirmation_ref"])
 def model_identity_summary(model) -> dict:
-    return {"api": model.api, "provider": model.provider, "model": model.model, "base_url": sanitize_endpoint(model.base_url)}
+    return {
+        "api": model.api,
+        "provider": model.provider,
+        "model": model.model,
+        "base_url": sanitize_endpoint(model.base_url),
+        "thinking": model.thinking,
+        "max_tokens": model.max_tokens,
+        "context_window": model.context_window,
+    }
 def sanitize_error_text(value: str) -> str:
     return re.sub(r"https?://[^\s\"'<>]+", lambda m: sanitize_endpoint(m.group(0)), value)
 def message_visible_text(message: Message) -> str:

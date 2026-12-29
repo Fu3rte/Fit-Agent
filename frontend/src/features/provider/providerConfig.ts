@@ -1,5 +1,5 @@
 import { deleteProvider, getProvider, putProvider } from "@/lib/api";
-import type { ModelApi, ProviderStatusWire, ProviderWriteBody } from "@/lib/contract";
+import type { ModelApi, ModelContextWindow, ModelMaxTokens, ModelThinking, ProviderStatusWire, ProviderWriteBody } from "@/lib/contract";
 import { PROVIDER_QUERY_KEY, queryClient } from "@/lib/query";
 
 export const NO_VALID_MODEL_CONFIG = "未配置可用模型，无法发起新的运行。";
@@ -11,11 +11,25 @@ export const providerQueryOptions = () => ({
 });
 
 interface ProviderFormState {
-  api: ModelApi | null; base_url: string; model: string; api_key: string; provider: string;
+  api: ModelApi | null;
+  base_url: string;
+  model: string;
+  api_key: string;
+  provider: string;
+  thinking: ModelThinking;
+  max_tokens: ModelMaxTokens;
+  context_window: ModelContextWindow;
 }
 
 export const providerFormState = (s: ProviderStatusWire | undefined): ProviderFormState => ({
-  api: s?.api ?? null, base_url: s?.base_url ?? "", model: s?.model ?? "", api_key: s?.api_key ?? "", provider: s?.provider ?? "",
+  api: s?.api ?? null,
+  base_url: s?.base_url ?? "",
+  model: s?.model ?? "",
+  api_key: s?.api_key ?? "",
+  provider: s?.provider ?? "",
+  thinking: s?.thinking ?? "high",
+  max_tokens: s?.max_tokens ?? null,
+  context_window: s?.context_window ?? null,
 });
 
 export const hasValidProviderConfig = (s: ProviderStatusWire | undefined): boolean =>

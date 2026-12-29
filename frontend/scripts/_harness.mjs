@@ -14,6 +14,9 @@ export const PROVIDER_FIXTURE = Object.freeze({
   model: "stability-check",
   api_key: "test-provider-key",
   provider: "stability-check",
+  thinking: "high",
+  max_tokens: null,
+  context_window: null,
 });
 
 export function resetTempStorage(relDir) {
