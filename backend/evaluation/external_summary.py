@@ -77,12 +77,7 @@ from evaluation.langfuse_scenarios import (
     run_scoring_mode,
 )
 from evaluation.langfuse_scenarios import SCHEMA as LANGFUSE_SCENARIO_SCHEMA
-from evaluation.langsmith_scenarios import SCHEMA as LANGSMITH_SCENARIO_SCHEMA
 from evaluation.scenario_evidence import canonical_json, sha256_text
-from evaluation.scenarios import (
-    EXTERNAL_PROTOCOL_VERSION as LEGACY_EXTERNAL_PROTOCOL_VERSION,
-)
-from evaluation.scenarios import SCORING_PROTOCOLS as LEGACY_SCORING_PROTOCOLS
 from evaluation.scenarios import code_identity as scenario_code_identity
 from evaluation.scenarios import scenario_plan
 from evaluation.summary import (
@@ -94,10 +89,9 @@ from evaluation.summary import (
 EXTERNAL_SUMMARY_SCHEMA = "fit-agent-external-judge-summary-langfuse-1"
 HEX64_LENGTH = 64
 LANGFUSE_PLATFORM = "langfuse"
-LANGSMITH_PLATFORM = "langsmith"
-PLATFORM_LABELS = {LANGFUSE_PLATFORM: "Langfuse", LANGSMITH_PLATFORM: "LangSmith"}
-SCENARIO_PLATFORMS = {LANGFUSE_SCENARIO_SCHEMA: LANGFUSE_PLATFORM, LANGSMITH_SCENARIO_SCHEMA: LANGSMITH_PLATFORM}
-EXTERNAL_PROTOCOLS = {LANGFUSE_PLATFORM: EXTERNAL_PROTOCOL_VERSION, LANGSMITH_PLATFORM: LEGACY_EXTERNAL_PROTOCOL_VERSION}
+PLATFORM_LABELS = {LANGFUSE_PLATFORM: "Langfuse"}
+SCENARIO_PLATFORMS = {LANGFUSE_SCENARIO_SCHEMA: LANGFUSE_PLATFORM}
+EXTERNAL_PROTOCOLS = {LANGFUSE_PLATFORM: EXTERNAL_PROTOCOL_VERSION}
 HISTORICAL_COLLECTION_SCHEMA = "fit-agent-external-judge-feedback-collection-1"
 HISTORICAL_INDEX_SCHEMA = "fit-agent-external-judge-feedback-index-1"
 HISTORICAL_BINDING_SCHEMA = "fit-agent-external-judge-feedback-binding-1"
@@ -224,7 +218,7 @@ def source_platform(document: dict[str, Any]) -> str:
     return platform
 
 def _platform_protocols(platform: str) -> dict[str, str]:
-    return SCORING_PROTOCOLS if platform == LANGFUSE_PLATFORM else LEGACY_SCORING_PROTOCOLS
+    return SCORING_PROTOCOLS
 
 def protocol(document: dict[str, Any]) -> tuple[int, str]:
     try:
@@ -397,7 +391,7 @@ def _build_scenario_view(
 
 def _request_issues(evidence: ExternalRunEvidence, document: dict[str, Any]) -> list[str]:
     issues: list[str] = []
-    declared = _declared_generation_model(document)
+    declared = _declared_generation_model(document.get("generation"))
     for sc in evidence.scenarios:
         sid = sc.scenario["scenario_id"]
         events = {ev.event_id: ev for ev in sc.execution.events}
@@ -447,7 +441,7 @@ def _metadata_issues(document: dict[str, Any], dataset: EvaluationDataset, purpo
                     lambda k: f"场景代码身份与当前工作区不一致: {k}", issues)
     gen, index, exp = document.get("generation"), document.get("index"), document.get("experiment")
     for cond, msg in (
-        (not valid_model_identity(_declared_generation_model(document)), "生成模型身份缺失或非法"),
+        (not valid_model_identity(_declared_generation_model(gen)), "生成模型身份缺失或非法"),
         (not isinstance(gen, dict) or not gen.get("prompt_version"), "生成提示身份缺失"),
         (not isinstance(index, dict) or not index.get("collection") or not isinstance(index.get("manifest_sha256"), str) or len(index.get("manifest_sha256", "")) != HEX64_LENGTH, "场景物理索引身份缺失或非法"),
         (not isinstance(exp, dict) or not exp.get("id"), f"场景来源缺少 {PLATFORM_LABELS[platform]} 实验 ID"),

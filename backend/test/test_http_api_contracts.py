@@ -11,10 +11,14 @@ import pytest
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
+from app import model_config
 from app.agent.tool import CredentialDetectedError
+from app.ai.messages import AssistantMessage, TextContent, Usage
 from app.ai.types import CONTEXT_WINDOW_PRESETS, MAX_TOKENS_PRESETS
+from app.application.business.catalog import Catalog
 from app.application.session.credentials import CredentialFilter
 from app.domain.session.models import SessionRun
+from app.infrastructure.persistence.sqlite import database as database_module
 from app.interfaces.http import app
 from app.interfaces.http_api.contracts import (
     EditPayload,
@@ -28,6 +32,8 @@ from app.interfaces.http_api.contracts import (
 from app.interfaces.http_api.events import HttpRunEvents
 from app.interfaces.http_api.projections import run_object
 from app.interfaces.http_api.routes import provider
+from app.interfaces.http_api.stream import RunState
+from test.regression_support import Server, client, temporary_root
 
 
 def test_provider_router_entrypoint_contract():
@@ -222,3 +228,93 @@ def test_export_openapi_script(tmp_path: Path):
     assert res_stdout.returncode == 0, res_stdout.stderr
     combined = json.loads(res_stdout.stdout)
     assert set(combined) == {"openapi", "sse_schema"}
+
+
+def test_exercise_equipment_http(monkeypatch):
+    directory = temporary_root("exercise-equipment-http") / uuid4().hex
+    directory.mkdir()
+    monkeypatch.setattr(database_module, "default_database_path", lambda: directory / "test.db")
+    monkeypatch.setattr(model_config, "DATA_ROOT", directory)
+    expected = {exercise.id: exercise.equipment for exercise in Catalog.load().all()}
+    assert "body weight" in expected.values()
+    with Server(app) as server, client(server.base_url) as http:
+        response = http.get("/api/exercises/equipment")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == expected
+        for suffix in ("?unknown=1", "?page=1&page=2"):
+            response = http.get("/api/exercises/equipment" + suffix)
+            assert response.status_code == 422
+            assert response.json()["detail"]["code"] == "invalid_request"
+        for headers in ({"Host": "invalid.example"}, {"Origin": "http://invalid.example"}):
+            assert http.get("/api/exercises/equipment", headers=headers).status_code == 403
+    with Server(app) as server, client(server.base_url) as http:
+        assert http.get("/api/exercises/equipment").json() == expected
+
+
+def test_http_run_output_uses_accepted_run_identity():
+    run_id = uuid4()
+    state = RunState(uuid4(), run_id=run_id)
+    assert state.run_id == state.output.run_id == run_id
+    state.publish("custom_message", {"entry_id": "node"})
+    state.publish_terminal("done", {"status": "completed"})
+    assert state.events.get_nowait().data["run_id"] == str(run_id)
+    assert state.events.get_nowait().data["run_id"] == str(run_id)
+
+
+def test_http_run_events_shared_parent_and_first_public_text():
+    published = []
+    parents = {}
+    events = HttpRunEvents(
+        lambda kind, data: published.append((kind, data)),
+        CredentialFilter(("secret",)), parents,
+        lambda: published.append(("first_text", None)),
+    )
+    message = AssistantMessage(
+        role="assistant", content=[TextContent(type="text", text="OK")],
+        api="test", provider="test", model="test",
+        usage=Usage(input=1, output=1, cache_read=0, cache_write=0, total_tokens=2),
+        stop_reason="stop", timestamp=0,
+    )
+    asyncio.run(events.emit({
+        "type": "message_start", "message_id": "node", "message": message,
+    }))
+    assert published[0][1]["content"][0]["text"] == ""
+    parents["node"] = "committed-parent"
+    asyncio.run(events.emit({
+        "type": "message_end", "message_id": "node", "message": message,
+    }))
+    assert [kind for kind, _ in published] == ["message_start", "first_text", "message_end"]
+    assert published[-1][1]["parent_id"] == "committed-parent"
+    message.content[0].text = "secret"
+    with pytest.raises(CredentialDetectedError):
+        asyncio.run(events.emit({
+            "type": "message_end", "message_id": "node", "message": message,
+        }))
+    assert len(published) == 3
+
+
+def test_credential_filter_nested_values_and_stream_tail():
+    secret = "credential-boundary-value"
+    guard = CredentialFilter(("", secret))
+    assert guard.contains({"nested": [{secret: "value"}]})
+    assert not guard.contains({"nested": [None, 1, "safe"]})
+    for index in range(len(secret) + 1):
+        prefix = secret[:index]
+        assert guard.contains(prefix) == (index == len(secret))
+        assert secret not in guard.tail_safe(prefix)
+    assert CredentialFilter(()).tail_safe("正文") == "正文"
+
+
+def test_credentials_import_is_independent_of_http():
+    result = subprocess.run(
+        [sys.executable, "-c", (
+            "import sys; "
+            "from app.application.session.credentials import CredentialFilter; "
+            "assert CredentialFilter(('secret',)).contains('secret'); "
+            "assert not any(name.startswith(('app.interfaces', 'fastapi', 'starlette')) "
+            "for name in sys.modules)"
+        )],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr

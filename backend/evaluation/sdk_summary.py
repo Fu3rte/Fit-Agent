@@ -10,8 +10,6 @@ from typing import Any, Sequence
 from evaluation import external_summary as es
 from evaluation import langfuse_retrieval as lfr
 from evaluation import langfuse_scenarios as lfs
-from evaluation import langsmith_retrieval as lsr
-from evaluation import langsmith_scenarios as lss
 from evaluation import summary as sm
 from evaluation._reporting import (
     HEX64_RE,
@@ -60,10 +58,10 @@ from evaluation.scenarios import (
 from evaluation.scenarios import code_identity as scenario_code_identity
 
 SUMMARY_SCHEMA = sm.SUMMARY_SCHEMA
-RETRIEVAL_SCHEMA = lsr.SCHEMA
-SCENARIO_SCHEMA = lss.SCHEMA
-RETRIEVAL_PLATFORMS = {lfr.SCHEMA: es.LANGFUSE_PLATFORM, lsr.SCHEMA: es.LANGSMITH_PLATFORM}
-SCENARIO_PLATFORMS = {lfs.SCHEMA: es.LANGFUSE_PLATFORM, lss.SCHEMA: es.LANGSMITH_PLATFORM}
+RETRIEVAL_SCHEMA = lfr.SCHEMA
+SCENARIO_SCHEMA = lfs.SCHEMA
+RETRIEVAL_PLATFORMS = {lfr.SCHEMA: es.LANGFUSE_PLATFORM}
+SCENARIO_PLATFORMS = {lfs.SCHEMA: es.LANGFUSE_PLATFORM}
 PLATFORM_LABELS = es.PLATFORM_LABELS
 START_MARKER = "<!-- sdk-summary:start -->"
 END_MARKER = "<!-- sdk-summary:end -->"
@@ -83,13 +81,13 @@ _value = display_value
 _atomic_write = atomic_write
 
 def _retrieval_sdk_module(document: dict):
-    return lfr if document.get("schema") == lfr.SCHEMA else lsr
+    return lfr
 
 def _scenario_sdk_module(document: dict):
-    return lfs if document.get("schema") == lfs.SCHEMA else lss
+    return lfs
 
 def _sdk_label(sdk) -> str:
-    return PLATFORM_LABELS[es.LANGFUSE_PLATFORM] if sdk in (lfr, lfs) else PLATFORM_LABELS[es.LANGSMITH_PLATFORM]
+    return PLATFORM_LABELS[es.LANGFUSE_PLATFORM]
 
 class SDKSummaryError(RuntimeError):
     pass
@@ -428,7 +426,7 @@ def load_retrieval_source(path: Path, dataset: EvaluationDataset) -> RetrievalSo
         _add(source.issues, "检索来源 Schema 不符")
         source.available = False
         return source
-    rm = lfr if platform == es.LANGFUSE_PLATFORM else lsr
+    rm = lfr
     source.platform = platform
     if not isinstance(source.run_id, str) or not source.run_id:
         _add(source.issues, "检索来源缺少 run_id")
@@ -734,7 +732,7 @@ def load_scenario_source(path: Path, dataset: EvaluationDataset) -> ScenarioSour
         _add(source.issues, "场景来源 Schema 不符")
         source.available = False
         return source
-    sdk = lfs if platform == es.LANGFUSE_PLATFORM else lss
+    sdk = lfs
     source.platform = platform
     try:
         source.feedback_version = sdk.feedback_version(doc)
@@ -972,7 +970,7 @@ def _scenario_protocol(path: Path) -> tuple[int, str] | None:
     sdk = _scenario_sdk_module(doc)
     try:
         version, mode = sdk.feedback_version(doc), sdk.run_scoring_mode(doc)
-    except (lss.ScenarioSDKError, lfs.ScenarioSDKError) as error:
+    except lfs.ScenarioSDKError as error:
         raise SDKSummaryError(str(error)) from None
     if mode == "external" and version != sdk.EXTERNAL_FEEDBACK_VERSION:
         raise SDKSummaryError("外部评分模式与反馈版本不一致")
@@ -1243,7 +1241,7 @@ def report_lines(summary: dict) -> list[str]:
         exp = (next((r.get("experiment") for r in ret_groups.values() if r.get("experiment", {}).get("experiment_id")), None)
                if kind == "retrieval" else (sources[kind].get("experiment") or sc_sdk.get("experiment")))
         if exp:
-            label = PLATFORM_LABELS.get(sources[kind].get("platform"), PLATFORM_LABELS[es.LANGSMITH_PLATFORM])
+            label = PLATFORM_LABELS.get(sources[kind].get("platform"), PLATFORM_LABELS[es.LANGFUSE_PLATFORM])
             lines.append(f"- {label} {kind}：ID `{exp.get('experiment_id') or exp.get('id') or '未采集'}`；链接 `{exp.get('experiment_url') or exp.get('url') or '未采集'}`。")
     ds_id = sources["scenario"]["dataset_identity"] or {}
     je = ident.get("judge_evidence") or {}

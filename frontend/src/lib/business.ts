@@ -8,7 +8,7 @@ import type {
   ProfileContentWire, ProfileProposalArgumentsWire, ProfileProposalWire, ProfileResponseWire,
   ProfileSaveResultWire, ProviderStatusWire, ProviderTestWire, ProviderWriteBody,
   SaveConfirmationOperationWire, SaveConfirmationRequestWire, WorkoutContentWire,
-  WorkoutExerciseWire, WorkoutListWire, WorkoutProposalWire, WorkoutRecordWire,
+  WorkoutExerciseWire, WorkoutListWire, WorkoutLoadConvention, WorkoutProposalWire, WorkoutRecordWire,
   WorkoutSaveResultWire, WorkoutSetWire,
 } from "@/lib/contract";
 
@@ -64,6 +64,15 @@ const TEXT_KEYS = ["goal", "experience"] as const;
 const SAVE_ARGS_KEYS = ["proposal_id", "display_entry_id", "confirmation_entry_id"] as const;
 const STATUS_KEYS = ["proposal_id", "status", "result"] as const;
 const WORKOUT_LOAD_CONVENTIONS = ["per_implement", "barbell_total", "machine_display", "plates_total", "per_side", "added_weight", "assistance_weight"] as const;
+export const WORKOUT_LOAD_CONVENTION_LABELS: Record<WorkoutLoadConvention, string> = {
+  per_implement: "单只器械重量",
+  barbell_total: "杠铃含杆总重",
+  machine_display: "器械显示重量",
+  plates_total: "加载片总重（不含器械自重）",
+  per_side: "单侧加载重量",
+  added_weight: "外加负重（不含体重）",
+  assistance_weight: "辅助减重",
+};
 const PLAN_DAY_KINDS = ["training", "rest"] as const;
 const GENDERS = ["male", "female"] as const;
 const PLAN_ERROR_CODES = [

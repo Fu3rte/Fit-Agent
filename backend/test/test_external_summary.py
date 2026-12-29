@@ -10,7 +10,7 @@ from evaluation import external_summary as es
 from evaluation import sdk_summary as ss
 from evaluation import summary as sm
 from evaluation.contracts import EXTERNAL_JUDGE_METRICS, ExternalJudgeApplicability
-from evaluation.dataset import BACKEND, load_for_evaluation, load_for_review
+from evaluation.dataset import BACKEND, load_for_evaluation
 from evaluation.decision_feedback import (
     _history_from_batches,
     _load_collection,
@@ -29,7 +29,7 @@ from evaluation.generation_upload import (
     load_external_applicability,
     load_external_run,
 )
-from evaluation.langsmith_scenarios import assertion_statistics
+from evaluation.langfuse_scenarios import assertion_statistics
 from evaluation.scenario_evidence import canonical_json, sha256_text
 from evaluation.scenarios import EXTERNAL_PROTOCOL_VERSION, load_external_scoring
 from evaluation.scenarios import code_identity as scenario_code_identity
@@ -735,31 +735,6 @@ def test_cli_external_paths_are_offline_and_read_only(tmp_path, monkeypatch, cap
     ss.main(["write-v3", *arguments, "--output", str(output), "--v3", str(v3)])
     assert v3.read_text(encoding="utf-8") == first
     assert _file_hashes(source_files) == before
-
-
-def test_archived_external_run_is_read_only(tmp_path):
-    run_dir = BACKEND / "temp" / "scenario-langsmith" / "runs" / "20261021T034031Z-b5fb95de"
-    if not (run_dir / "sdk-run.json").is_file():
-        pytest.skip("缺少已归档的外部运行证据")
-    files = [
-        run_dir / "sdk-run.json",
-        *sorted((run_dir / "scenarios").glob("**/execution.json")),
-        *sorted((run_dir / "scenarios").glob("**/external-scoring.json")),
-        *sorted((run_dir / "external-judge").glob("*.json")),
-    ]
-    before = _file_hashes(files)
-    historical = load_for_review(BACKEND / "dataset" / "evaluation" / "rebuild-v1")
-    assert historical.review["ready"] is True
-    summary = es.build_summary(es.load_external_scenario_source(run_dir, historical))
-    # 历史 LangSmith 布局按 schema/protocol 字段分发读取，不按未知布局拒绝。
-    assert summary["platform"] == es.LANGSMITH_PLATFORM
-    assert summary["protocol_version"] == EXTERNAL_PROTOCOL_VERSION
-    assert summary["coverage"]["expected_checkpoints"] == 15
-    assert summary["feedback_status"] == "absent"
-    assert summary["release"]["effective"] is False
-    # 源证据装载器已迁移 Langfuse 契约，历史布局的封存证据核验按阻断呈现。
-    assert any("源证据校验失败" in issue for issue in summary["release"]["blocking_issues"])
-    assert _file_hashes(files) == before
 
 
 def test_historical_langsmith_batch_remains_readable(tmp_path):

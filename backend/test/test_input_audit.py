@@ -4,11 +4,10 @@ from pathlib import Path
 import pytest
 
 from evaluation.dataset import load_for_review
-from evaluation.input_audit import audit_dataset, scan_text
-from evaluation.review_report import render
+from evaluation.review_report import audit_dataset, render, scan_text
 
 BACKEND = Path(__file__).resolve().parents[1]
-VERSION = BACKEND / "dataset" / "evaluation" / "rebuild-v1"
+VERSION = BACKEND / "dataset" / "evaluation" / "rebuild-v7"
 
 
 def catalog():
@@ -96,16 +95,9 @@ REVISIONS = [
     (
         "s-profile-update-08",
         "reference.cp1.answer",
-        "跨会话读取的已保存画像是：不可用器械为杠铃和绳索，禁用动作含 0086 杠铃坐姿颈后军事推举；训练环境居家，目标增肌，每周三练。这些限制在生成和调整计划时生效。",
+        "你说明的器械限制是：没有杠铃、没有绳索（cable），并且禁用动作 0086（杠铃坐姿颈后军事推举）。这些限制不会存在画像字段里：当前画像字段只有训练目标、训练经验、身高、体重、性别五项（goal、experience、height_cm、body_weight_kg、gender），器械限制与禁用动作由对话上下文和长期记忆管理，本次查看不会修改画像。",
         "杠铃坐姿颈后军事推举",
         "0086",
-    ),
-    (
-        "s-replacement-constraints-07",
-        "reference.cp1.answer",
-        "把哑铃俯身划船替换为哑铃单臂俯身划船 4 组 10 次，每只 22 kg；0293 哑铃俯身划船在画像里已禁用，不会再出现。其余动作与参数不变。确认后点击保存。",
-        "哑铃俯身划船",
-        "0293",
     ),
 ]
 
@@ -124,7 +116,7 @@ def test_revised_inputs_use_unique_catalog_expressions():
         assert resolve_expression(expression) == {expected_id}
 
 
-def test_draft_dataset_user_inputs_have_no_catalog_ids():
+def test_draft_dataset_user_inputs_have_only_known_v7_catalog_ids():
     dataset = load_for_review(VERSION)
     report = audit_dataset(dataset)
     expected_events = sum(
@@ -133,9 +125,22 @@ def test_draft_dataset_user_inputs_have_no_catalog_ids():
         for event in scenario["events"]
         if event["type"] == "message" and event["content"]
     )
-    assert report.findings == ()
+    assert [
+        (item.location, item.field, item.kind, item.token)
+        for item in report.findings
+    ] == [
+        ("scenarios.jsonl:3:s-action-verification-03", "input.message", "catalog_id", "0025"),
+        ("scenarios.jsonl:3:s-action-verification-03:e01", "events[e01].content", "catalog_id", "0025"),
+        ("scenarios.jsonl:13:s-profile-update-08", "input.message", "catalog_id", "0086"),
+        ("scenarios.jsonl:13:s-profile-update-08", "input.prior_messages[0]", "catalog_id", "0086"),
+        ("scenarios.jsonl:13:s-profile-update-08:e02", "events[e02].content", "catalog_id", "0086"),
+        ("scenarios.jsonl:22:s-plan-generation-05", "input.message", "catalog_id", "0086"),
+        ("scenarios.jsonl:22:s-plan-generation-05:e01", "events[e01].content", "catalog_id", "0086"),
+        ("scenarios.jsonl:25:s-replacement-constraints-02", "input.message", "catalog_id", "1373"),
+        ("scenarios.jsonl:25:s-replacement-constraints-02:e01", "events[e01].content", "catalog_id", "1373"),
+    ]
     assert report.coverage["queries"] == len(dataset.queries) == 150
-    assert report.coverage["scenario_messages"] == len(dataset.scenarios) == 80
+    assert report.coverage["scenario_messages"] == len(dataset.scenarios) == 40
     assert report.coverage["event_messages"] == expected_events
     assert report.coverage["assets"] == len(dataset.assets) == 8
     assert report.catalog_size == 1321
@@ -147,5 +152,5 @@ def test_review_material_covers_approved_version():
     assert document.count("<article id=") == len(dataset.queries) + len(dataset.scenarios)
     assert all(query["query_id"] in document for query in dataset.queries)
     assert all(scenario["scenario_id"] in document for scenario in dataset.scenarios)
-    assert "<td>命中项</td><td>0</td>" in document
+    assert "<td>命中项</td><td>9</td>" in document
     assert dataset.review["ready"] is True

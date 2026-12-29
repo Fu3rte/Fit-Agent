@@ -28,7 +28,6 @@ import app.agent.governance as governance
 import app.agent.telemetry as telemetry
 import app.ai.types as ai_types
 import app.infrastructure.persistence.sqlite.database as database_module
-from app.agent.events import AgentEvent
 from app.agent.tool import AgentTool, AgentToolResult
 from app.ai.messages import TextContent
 from app.ai.types import ModelTimeouts
@@ -41,6 +40,7 @@ from app.interfaces import http as http_module
 from app.interfaces.http_api import stream as stream_module
 from app.interfaces.http_api.routes import agent as agent_routes
 from app.interfaces.http_api.stream import (
+    AgentEvent,
     BoundedEventQueue,
     EncodedEvent,
     HttpRunOutput,

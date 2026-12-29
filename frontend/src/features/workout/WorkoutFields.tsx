@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldTitle } from "@/components/ui/field";
-import { WORKOUT_LOAD_CONVENTION_LABELS } from "@/lib/catalogLabels";
+import { WORKOUT_LOAD_CONVENTION_LABELS } from "@/lib/business";
 import type { WorkoutContentWire, WorkoutExerciseWire, WorkoutProposalWire, WorkoutSetWire } from "@/lib/contract";
 
 const UNKNOWN = "—";

@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import jsonlines
 import pytest
 
 from app.domain.business.models import ProfileContent
@@ -23,6 +24,7 @@ from evaluation.dataset import (
     _load_schemas,
     _validator,
     load_for_evaluation,
+    load_for_review,
     release_digest,
     scenario_baseline,
     scenario_digest,
@@ -75,14 +77,7 @@ def test_langfuse_cli_defaults_use_rebuild_v7(monkeypatch):
     assert seen == {"sync": DEFAULT_VERSION_DIR, "run": DEFAULT_VERSION_DIR}
 
 
-def test_rebuild_v7_inherits_frozen_retrieval_and_quotas(dataset):
-    parent = DATA / "rebuild-v6"
-    for name in ("corpus.jsonl", "queries.jsonl", "qrels.jsonl"):
-        v7_rows = [json.loads(line) for line in (dataset.version_dir / name).read_text(encoding="utf-8").splitlines() if line.strip()]
-        v6_rows = [json.loads(line) for line in (parent / name).read_text(encoding="utf-8").splitlines() if line.strip()]
-        assert v7_rows == v6_rows
-    for asset in dataset.manifest["assets"]:
-        assert (dataset.version_dir / asset["path"]).read_bytes() == (parent / asset["path"]).read_bytes()
+def test_rebuild_v7_frozen_counts_and_quotas(dataset):
     assert dataset.version == "rebuild-v7"
     assert dataset.review["ready"] is True and dataset.review["issues"] == []
     assert dataset.review["counts"] == {"corpus": 1321, "queries": 150, "qrels": 3679, "scenarios": 40, "assets": 8}
@@ -152,11 +147,6 @@ def test_rebuild_v7_review_hashes_and_delegated_provenance(dataset):
 
 def test_s_profile_update_01_drops_measurement_date_text_only(dataset):
     first = next(row for row in dataset.scenarios if row["scenario_id"] == "s-profile-update-01")
-    raw_v6 = next(
-        json.loads(line)
-        for line in (DATA / "rebuild-v6/scenarios.jsonl").read_text(encoding="utf-8").splitlines()
-        if json.loads(line)["scenario_id"] == "s-profile-update-01"
-    )
     assert first["input"]["message"] == first["events"][0]["content"]
     assert "身高170厘米" in first["events"][0]["content"]
     assert "体重70公斤" in first["events"][0]["content"]
@@ -164,10 +154,8 @@ def test_s_profile_update_01_drops_measurement_date_text_only(dataset):
     for text in ("body_weight_measured_on", "体重测量日期", "测量日期未知", "测量日期不清楚"):
         assert text not in serialized
     assert "测量日期未知" not in first["rubric"][0]["must_include"]
-    assert first["events"][1] == raw_v6["events"][1]
     assert first["events"][1]["type"] == "confirm"
     assert first["events"][1]["source_event_id"] == first["events"][0]["event_id"]
-    assert first["assertions"] == raw_v6["assertions"]
 
 
 def _versioned_view(dataset, version: str):
@@ -189,45 +177,47 @@ async def test_current_gate_accepts_v7_and_rejects_v5_v6_before_start(dataset, t
 
     require_current_scenario_dataset(dataset)
     assert _dataset(dataset.version_dir).version == "rebuild-v7"
+    out_root = tmp_path / "runs"
+    out_root.mkdir()
     for version in ("rebuild-v5", "rebuild-v6"):
         historical = _versioned_view(dataset, version)
-        with pytest.raises(DatasetError, match="当前业务场景执行要求 rebuild-v7"):
+        with pytest.raises(DatasetError, match="数据版本目录不存在"):
             _dataset(DATA / version)
         with pytest.raises(DatasetError, match="当前业务场景执行要求 rebuild-v7"):
             require_current_scenario_dataset(historical)
         with pytest.raises(DatasetError, match="当前业务场景执行要求 rebuild-v7"):
             await execute_scenario(
-                historical, historical.scenarios[0], run_id=f"{version}-execute", root=tmp_path,
+                historical, historical.scenarios[0], run_id=f"{version}-execute", root=out_root,
                 enable_model=True,
             )
         with pytest.raises(DatasetError, match="当前业务场景执行要求 rebuild-v7"):
             await run_scenario(
-                historical, historical.scenarios[0], run_id=f"{version}-run", root=tmp_path,
+                historical, historical.scenarios[0], run_id=f"{version}-run", root=out_root,
                 enable_model=False, judge=None, judge_timeout=None,
             )
         with pytest.raises(DatasetError, match="当前业务场景执行要求 rebuild-v7"):
             await run_selected(
-                historical, historical.scenarios, run_id=f"{version}-selected", root=tmp_path,
+                historical, historical.scenarios, run_id=f"{version}-selected", root=out_root,
                 enable_model=False, judge=None, judge_timeout=None,
             )
-    assert not list(tmp_path.iterdir())
+    assert not list(out_root.iterdir())
 
 
 @pytest.mark.parametrize("version", ["rebuild-v5", "rebuild-v6"])
-async def test_sdk_experiments_reject_v5_v6_before_start(monkeypatch, tmp_path, version):
+async def test_sdk_experiments_reject_v5_v6_before_start(dataset, monkeypatch, tmp_path, version):
     import evaluation.langfuse_scenarios as lf_mod
-    import evaluation.langsmith_scenarios as lsmith_mod
+    import evaluation.scenario_platform as sp_mod
     from evaluation.langfuse_scenarios import run_experiment as run_langfuse
-    from evaluation.langsmith_scenarios import run_experiment as run_langsmith
 
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
-    for mod in (lf_mod, lsmith_mod):
-        monkeypatch.setattr(mod, "BACKEND", BACKEND, raising=False)
-    args = Namespace(dataset=DATA / version, scoring_mode="external", purpose="validation", scenario_id=None)
-    for run_experiment in (run_langfuse, run_langsmith):
-        with pytest.raises(DatasetError, match="当前业务场景执行要求 rebuild-v7"):
-            await run_experiment(args)
-    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(lf_mod, "BACKEND", BACKEND, raising=False)
+    missing_args = Namespace(dataset=DATA / version, scoring_mode="external", purpose="validation", scenario_id=None)
+    with pytest.raises(DatasetError, match="数据版本目录不存在"):
+        await run_langfuse(missing_args)
+    monkeypatch.setattr(sp_mod, "load_for_evaluation", lambda _: _versioned_view(dataset, version))
+    args = Namespace(dataset=tmp_path / version, scoring_mode="external", purpose="validation", scenario_id=None)
+    with pytest.raises(DatasetError, match="当前业务场景执行要求 rebuild-v7"):
+        await run_langfuse(args)
 
 
 async def test_scenario_execution_binds_frozen_scenario_and_attachments(dataset, tmp_path):
@@ -237,14 +227,14 @@ async def test_scenario_execution_binds_frozen_scenario_and_attachments(dataset,
         run_selected,
     )
 
-    v5_lines = (DATA / "rebuild-v5/scenarios.jsonl").read_text(encoding="utf-8").splitlines()
-    old = next(row for line in v5_lines if (row := json.loads(line))["initial_state"]["profile"] is not None)
-    current = next(item for item in dataset.scenarios if item["scenario_id"] == old["scenario_id"])
+    current = next(item for item in dataset.scenarios if item["initial_state"]["profile"] is not None)
     unknown = copy.deepcopy(current)
     unknown["scenario_id"] = "s-unknown-01"
     changed = copy.deepcopy(current)
     changed["input"]["message"] += "改写"
-    for scenario in (unknown, changed, old):
+    legacy_profile = copy.deepcopy(current)
+    legacy_profile["initial_state"]["profile"]["body_weight_measured_on"] = None
+    for scenario in (unknown, changed, legacy_profile):
         with pytest.raises(DatasetError, match="场景身份或内容与批准数据不一致"):
             await execute_scenario(dataset, scenario, run_id="invalid", root=tmp_path, enable_model=True)
         with pytest.raises(DatasetError, match="场景身份或内容与批准数据不一致"):
@@ -301,23 +291,11 @@ ADAPTED_PREMISE_SCENARIO_IDS = {
 
 
 def test_adapted_legacy_premise_scenarios_explicit_inputs_and_assertions(dataset):
-    v6_rows = {
-        row["scenario_id"]: row
-        for row in (
-            json.loads(line)
-            for line in (DATA / "rebuild-v6/scenarios.jsonl").read_text(encoding="utf-8").splitlines()
-        )
-    }
     by_id = {s["scenario_id"]: s for s in dataset.scenarios}
     assert ADAPTED_PREMISE_SCENARIO_IDS <= by_id.keys()
 
     for sid in ADAPTED_PREMISE_SCENARIO_IDS:
         s = by_id[sid]
-        raw_v6 = v6_rows[sid]
-        assert s["assertions"] == raw_v6["assertions"]
-        assert [a["kind"] for a in s["assertions"]] == [a["kind"] for a in raw_v6["assertions"]]
-        assert s["tags"] == raw_v6["tags"]
-        assert s["metric_applicability"] == raw_v6["metric_applicability"]
 
         profile = s["initial_state"]["profile"]
         if profile is not None:
@@ -354,3 +332,74 @@ def test_adapted_legacy_premise_scenarios_explicit_inputs_and_assertions(dataset
             e["target"]["proposal_ref"] == "profile-proposal-e01"
             for e in confirms
         )
+
+
+def test_integration_selection_uses_v7_scenarios(dataset):
+    from evaluation.scenarios import select_scenarios
+    from test.check_evaluation_scenarios_integration import VALIDATION_SCENARIOS
+
+    selected = select_scenarios(dataset, VALIDATION_SCENARIOS)
+    assert [scenario["scenario_id"] for scenario in selected] == list(VALIDATION_SCENARIOS)
+    assert len(selected) == 7
+
+
+def _rewrite_v7_manifest(version_dir: Path, mutate) -> None:
+    path = version_dir / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    mutate(manifest)
+    manifest["files"]["scenarios"]["sha256"] = hashlib.sha256(
+        (version_dir / "scenarios.jsonl").read_bytes()
+    ).hexdigest()
+    manifest["release"]["content_sha256"] = release_digest(manifest)
+    path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    with jsonlines.open(path) as reader:
+        return list(reader)
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    with jsonlines.open(path, mode="w") as writer:
+        writer.write_all(rows)
+
+
+def test_count_drift_is_rejected_by_formal_baseline(tmp_path):
+    short = tmp_path / "short" / "rebuild-v7"
+    shutil.copytree(DATA / "rebuild-v7", short)
+    rows = _read_jsonl(short / "scenarios.jsonl")
+    removed = next(row for row in rows if row["scenario_id"] == "s-confirmation-cancellation-state-08")
+    _write_jsonl(short / "scenarios.jsonl", [row for row in rows if row is not removed])
+    _rewrite_v7_manifest(short, lambda manifest: manifest["counts"].update(scenarios=39))
+    issues = load_for_review(short).review["issues"]
+    assert any("正式要求 40" in issue for issue in issues)
+
+    extra = tmp_path / "extra" / "rebuild-v7"
+    shutil.copytree(DATA / "rebuild-v7", extra)
+    rows = _read_jsonl(extra / "scenarios.jsonl")
+    clone = dict(next(row for row in rows if row["scenario_id"] == "s-confirmation-cancellation-state-08"))
+    clone["scenario_id"] = "s-extra-01"
+    _write_jsonl(extra / "scenarios.jsonl", [*rows, clone])
+    _rewrite_v7_manifest(extra, lambda manifest: manifest["counts"].update(scenarios=41))
+    issues = load_for_review(extra).review["issues"]
+    assert any("正式要求 40" in issue for issue in issues)
+
+
+def test_category_quota_drift_is_rejected(tmp_path):
+    target = tmp_path / "quota" / "rebuild-v7"
+    shutil.copytree(DATA / "rebuild-v7", target)
+    rows = _read_jsonl(target / "scenarios.jsonl")
+    changed = []
+    for row in rows:
+        if row["scenario_id"] == "s-profile-update-01":
+            row = {**row, "tags": ["action_verification", *row["tags"][1:]]}
+        changed.append(row)
+    _write_jsonl(target / "scenarios.jsonl", changed)
+    _rewrite_v7_manifest(target, lambda manifest: None)
+    issues = load_for_review(target).review["issues"]
+    assert any("类别 profile_update" in issue and "正式配额为 5" in issue for issue in issues)
+    assert any("类别 action_verification" in issue and "正式配额为 8" in issue for issue in issues)

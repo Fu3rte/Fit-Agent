@@ -472,7 +472,7 @@ def test_same_pool_baseline_and_rerank_block_identically(dataset, reviewed, row)
 def test_local_artifact_reproduction_blocks_same_candidates():
     if not ARTIFACT.is_file():
         pytest.skip("本地复现产物不存在")
-    dataset = load_for_review(support.BACKEND / "dataset/evaluation/rebuild-v1")
+    dataset = load_for_review(support.BACKEND / "dataset/evaluation/rebuild-v7")
     assert dataset.review["ready"] is True
     reviewed = dataset.reviewed_corpus_ids()
     document = json.loads(ARTIFACT.read_text(encoding="utf-8"))

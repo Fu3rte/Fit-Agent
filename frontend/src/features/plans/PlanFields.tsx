@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { getExerciseEquipment } from "@/lib/api";
-import { WORKOUT_LOAD_CONVENTION_LABELS } from "@/lib/catalogLabels";
+import { WORKOUT_LOAD_CONVENTION_LABELS } from "@/lib/business";
 import type { PlanContentWire, PlanExerciseWire } from "@/lib/contract";
 import { EXERCISE_EQUIPMENT_QUERY_KEY } from "@/lib/query";
 

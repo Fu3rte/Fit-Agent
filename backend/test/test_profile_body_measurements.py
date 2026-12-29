@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.agent.prompts import SYSTEM_PROMPT
-from app.agent.tools.profile import profile_tool_declarations
+from app.agent.tools.business import profile_tool_declarations
 from app.application.business.plans import PlanService
 from app.application.business.profile import validate_content
 from app.domain.business.errors import (

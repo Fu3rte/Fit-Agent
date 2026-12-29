@@ -210,7 +210,7 @@ npm --prefix frontend run build
 npm --prefix frontend run check:api-types
 ```
 
-`build` 完成 TypeScript 检查与 Vite 构建，`check:api-types` 校验生成类型与后端 OpenAPI/SSE Schema 的一致性，`npm --prefix frontend run gen:api` 重新生成类型。前端主题验证脚本包括 `verify:bubble`、`verify:profile`、`verify:workout`、`verify:plan`、`verify:runs`、`verify:attempts`、`verify:stability`、`verify:confirm`、`verify:confirm:http`、`verify:provider`、`verify:provider:http`、`verify:markdown`。
+`build` 完成 TypeScript 检查与 Vite 构建，`check:api-types` 校验生成类型与后端 OpenAPI/SSE Schema 的一致性，`npm --prefix frontend run gen:api` 重新生成类型。前端主题验证脚本包括 `verify:profile`、`verify:workout`、`verify:plan`、`verify:runs`、`verify:attempts`、`verify:stability`、`verify:confirm`、`verify:confirm:http`、`verify:provider`、`verify:provider:http`、`verify:markdown`。
 
 ## 文档
 

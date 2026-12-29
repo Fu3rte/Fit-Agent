@@ -57,8 +57,7 @@ REBUILD_V3_SCENARIO_CATEGORIES = {
     "confirmation_cancellation_state": 5, "clarification_authorization_medical_risk": 3,
 }
 SCENARIO_BASELINES = {
-    **{v: (SCENARIO_COUNT, SCENARIO_CATEGORIES) for v in ("rebuild-v1", "rebuild-v2")},
-    **{v: (REBUILD_V3_SCENARIO_COUNT, REBUILD_V3_SCENARIO_CATEGORIES) for v in ("rebuild-v3", "rebuild-v4", "rebuild-v5", "rebuild-v6", "rebuild-v7")},
+    "rebuild-v7": (REBUILD_V3_SCENARIO_COUNT, REBUILD_V3_SCENARIO_CATEGORIES),
 }
 METRICS = ("faithfulness", "factual_correctness", "deterministic_rules")
 PROPOSAL_KINDS = ("profile", "plan", "workout")
@@ -68,9 +67,8 @@ ASSERTION_KINDS = (
     "evidence_present", "no_saved_state", "saved_state",
 )
 SAVED_STATUS, INVALIDATED_STATUS, MESSAGE_ANSWER_MIN_CHARS = "saved", "invalidated", 8
-V6_DECISION_REF = "optimization/evaluation-rebuild-v6-provenance.md#授权与审阅"
 V7_DECISION_REF = "optimization/evaluation-rebuild-v7-provenance.md#授权与审阅"
-VERSIONED_SCHEMA_VERSIONS = {"rebuild-v6", "rebuild-v7"}
+VERSIONED_SCHEMA_VERSIONS = {"rebuild-v7"}
 
 def scenario_baseline(version: str) -> tuple[int, dict[str, int]]:
     return SCENARIO_BASELINES.get(version, (SCENARIO_COUNT, SCENARIO_CATEGORIES))
@@ -583,7 +581,7 @@ def _quota_report(queries: list[dict], scenarios: list[dict]) -> dict:
     return {"purposes": {n: purposes[n] for n in PURPOSE_QUOTAS}, "expect_empty": {n: empty[n] for n in EMPTY_QUOTAS}, "scenario_categories": {n: categories[n] for n in SCENARIO_CATEGORIES}}
 
 def _approval_report(manifest: dict, queries: list[dict], qrels: list[dict], scenarios: list[dict], assets: dict[str, Path]) -> dict:
-    decision_ref = {"rebuild-v6": V6_DECISION_REF, "rebuild-v7": V7_DECISION_REF}.get(manifest["dataset_version"])
+    decision_ref = V7_DECISION_REF if manifest["dataset_version"] == "rebuild-v7" else None
     delegated = decision_ref is not None
     issues = []
     qrels_by_query: dict[str, list[dict]] = {}

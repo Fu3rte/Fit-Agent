@@ -3,7 +3,6 @@ import { matchPath, NavLink, Navigate, useLocation, useNavigate } from "react-ro
 import { Toaster, useSonner } from "sonner";
 import { Dumbbell, ListChecks, Moon, Plus, Settings, Sun, UserRound, Watch } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getTheme, setTheme, type Theme } from "@/lib/theme";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
@@ -40,6 +39,16 @@ function GlobalToaster() {
     </div>
   );
 }
+
+type Theme = "light" | "dark";
+const THEME_STORAGE_KEY = "fitagent-theme";
+const getTheme = (): Theme => (localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light");
+const initTheme = (): void => { document.documentElement.classList.toggle("dark", getTheme() === "dark"); };
+const setTheme = (theme: Theme): void => {
+  localStorage.setItem(THEME_STORAGE_KEY, theme);
+  document.documentElement.classList.toggle("dark", theme === "dark");
+};
+initTheme();
 
 function ThemeToggle() {
   const [theme, setThemeState] = useState<Theme>(getTheme());

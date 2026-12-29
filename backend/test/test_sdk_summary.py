@@ -5,8 +5,6 @@ import pytest
 
 from evaluation import langfuse_retrieval as lfr
 from evaluation import langfuse_scenarios as lfs
-from evaluation import langsmith_retrieval as lsr
-from evaluation import langsmith_scenarios as lss
 from evaluation import sdk_summary as ss
 from evaluation import summary as sm
 from evaluation.contracts import (
@@ -37,9 +35,8 @@ from evaluation.scenarios import code_identity as scenario_code_identity
 
 DATASET = load_for_evaluation(BACKEND / "dataset" / "evaluation" / "rebuild-v7")
 SCENARIOS = {scenario["scenario_id"]: scenario for scenario in DATASET.scenarios}
-# 历史布局用例沿用 langsmith 模块别名；langfuse 布局用例显式传入对应平台模块。
-ls = lss
-lr = lsr
+ls = lfs
+lr = lfr
 VALIDATION_SCENARIO_ROWS, _ = ls.select_validation_scenarios(DATASET)
 VALIDATION_SCENARIOS = [scenario["scenario_id"] for scenario in VALIDATION_SCENARIO_ROWS]
 RUN_ID = "run-sdk-test"
@@ -143,7 +140,7 @@ def _artifact(execution: ScenarioExecution, scenario: dict, outcomes: dict, asse
 def _write_scenario_run(
     tmp_path: Path, outcomes_by_scenario: dict[str, dict], *, purpose: str = "validation",
     sample_scope_ids: list[str] | None = None, sample_status: str = "complete", missing_scoring: bool = False,
-    assertions_by_scenario: dict[str, list[AssertionCheckpointArtifact]] | None = None, scenario_sdk=lss,
+    assertions_by_scenario: dict[str, list[AssertionCheckpointArtifact]] | None = None, scenario_sdk=lfs,
 ) -> Path:
     root = tmp_path / "scenario-run"
     root.mkdir(parents=True)
@@ -208,7 +205,7 @@ def _write_scenario_run(
 def _retrieval_run(
     tmp_path: Path, *, purpose: str = "validation", groups: tuple[str, ...] = ("bm25",),
     samples_by_group: dict[str, list[dict]] | None = None, dataset_identity: dict | None = None,
-    code_identity: dict | None = None, sample_scope_ids: list[str] | None = None, retrieval_sdk=lsr,
+    code_identity: dict | None = None, sample_scope_ids: list[str] | None = None, retrieval_sdk=lfr,
 ) -> Path:
     expected_rows = retrieval_sdk.select_validation_queries(DATASET) if purpose == "validation" else retrieval_sdk.select_formal_queries(DATASET)
     expected_ids = [row["query_id"] for row in expected_rows]
@@ -562,18 +559,6 @@ def test_langfuse_layouts_are_accepted_with_platform_wording(tmp_path):
     assert "- Langfuse scenario：" in report
     assert report.count("本次未重连 Langfuse") == 2
     assert "LangSmith" not in report
-
-
-def test_historical_layout_report_keeps_langsmith_wording(tmp_path):
-    scenario_root = _write_scenario_run(tmp_path / "history", {"s-action-verification-01": {}})
-    retrieval_root = _retrieval_run(tmp_path / "history")
-    summary = _build(tmp_path / "history", scenario_root, retrieval_root)
-    assert summary["sources"]["retrieval"]["platform"] == "langsmith"
-    assert summary["sources"]["scenario"]["platform"] == "langsmith"
-    report = "\n".join(ss.report_lines(summary))
-    assert "- LangSmith retrieval：" in report
-    assert "- LangSmith scenario：" in report
-    assert report.count("本次未重连 LangSmith") == 2
 
 
 def test_unknown_layout_schema_is_rejected(tmp_path):

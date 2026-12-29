@@ -12,7 +12,6 @@ from uuid import UUID
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
-from app.agent.events import AgentEvent
 from app.agent.governance import (
     SSE_EVENT_MAX_BYTES,
     SSE_HEARTBEAT_SECONDS,
@@ -26,6 +25,20 @@ from app.application.session.runtime import OUTPUT_TOO_LARGE_MESSAGE
 from app.application.session.runtime import RunState as ApplicationRunState
 
 QUEUE_OK, QUEUE_CLOSED, SSE_HEARTBEAT = "ok", "closed", b": keep-alive\n\n"
+
+
+@dataclass(frozen=True)
+class AgentEvent:
+    event: Literal[
+        "turn_start", "turn_end",
+        "message_start", "message_update", "message_end", "tool_start",
+        "tool_execution_update", "tool_execution_end", "tool_result",
+        "steering_status", "compaction_start", "compaction_end",
+        "custom_message", "done", "error",
+    ]
+    data: dict
+
+
 def encode(event: AgentEvent) -> str:
     return f"event: {event.event}\ndata: {json.dumps(event.data, ensure_ascii=False, allow_nan=False)}\n\n"
 @dataclass(frozen=True)

@@ -11,14 +11,17 @@ import aiosqlite
 from pydantic import ValidationError
 
 from app.agent.tool import CredentialDetectedError, run_tool_batch
-from app.agent.tools.business import bind_business_tools, business_tool_declarations
-from app.agent.tools.dates import date_tool_declarations
+from app.agent.tools.business import (
+    bind_business_tools,
+    business_tool_declarations,
+    date_tool_declarations,
+    pending_proposal_tool_declarations,
+    plan_import_tool_declarations,
+    plan_tool_declarations,
+    profile_tool_declarations,
+    workout_tool_declarations,
+)
 from app.agent.tools.exercises import exercise_tool_declarations
-from app.agent.tools.pending_proposals import pending_proposal_tool_declarations
-from app.agent.tools.plan_import import plan_import_tool_declarations
-from app.agent.tools.plans import plan_tool_declarations
-from app.agent.tools.profile import profile_tool_declarations
-from app.agent.tools.workouts import workout_tool_declarations
 from app.ai.messages import ToolCall
 from app.application.business.catalog import Catalog
 from app.domain.business.errors import BusinessError, ProfileUpdateProcessing
@@ -232,13 +235,13 @@ async def check_argument_preparation(root: Path) -> dict:
         context = fixture.save_context(ids)
         tools = bind_business_tools(fixture.business, context, fixture.call, {}, {})
         assert tools[PREPARE].prepare_arguments is not None
-        assert tools[PREPARE].prepare_arguments.__module__ == "app.agent.tools.profile"
+        assert tools[PREPARE].prepare_arguments.__module__ == "app.agent.tools.business"
         plan_preparation = {"prepare_plan_import", "prepare_plan_adjustment"}
         for name in plan_preparation:
-            assert tools[name].prepare_arguments.__module__ == "app.agent.tools.plan_import"
-        assert tools["prepare_plan"].prepare_arguments.__module__ == "app.agent.tools.plans"
+            assert tools[name].prepare_arguments.__module__ == "app.agent.tools.business"
+        assert tools["prepare_plan"].prepare_arguments.__module__ == "app.agent.tools.business"
         assert tools[SEARCH_EXERCISES].execute.__module__ == "app.agent.tools.exercises"
-        assert tools[CALCULATE_DATE].execute.__module__ == "app.agent.tools.dates"
+        assert tools[CALCULATE_DATE].execute.__module__ == "app.agent.tools.business"
         assert list(tools) == list(DECLARED)
         assert all(
             tool.prepare_arguments is None

@@ -252,7 +252,7 @@ def append_release_sections(
         lines.extend(["", "## 警告", "", *(f"- {item}" for item in warnings)])
     return lines
 
-def release_payload(summary: Mapping[str, Any], **extra: Any) -> str:
+def release_payload(summary: Mapping[str, Any], /, **extra: Any) -> str:
     return json.dumps({
         "run_id": summary["run_id"],
         "scope": summary["scope"],
