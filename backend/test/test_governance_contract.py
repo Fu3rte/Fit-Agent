@@ -498,9 +498,10 @@ async def test_migration_v14_upgrade_adds_stop_reason_and_keeps_old_rows(tmp_pat
 
 
 def test_migration_registry_exposes_run_governance_versions() -> None:
-    assert SCHEMA_VERSION == 16
+    assert SCHEMA_VERSION == max(_MIGRATIONS)
     assert _MIGRATIONS[15].name == "015_run_stop_reason.sql"
     assert _MIGRATIONS[16].name == "016_run_stop_diagnostic.sql"
+    assert _MIGRATIONS[17].name == "017_memory_wiki.sql"
 
 
 async def test_migration_v15_upgrade_keeps_stop_reason_and_adds_diagnostic(

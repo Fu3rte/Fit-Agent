@@ -8,7 +8,7 @@ from app.application.business.service import BusinessService
 from app.domain.business.errors import BusinessError
 from app.domain.business.models import CatalogSearchArguments, ExerciseDetailsArguments
 
-SEARCH_EXERCISES_DESCRIPTION = "按语义查询（中英文/别名/描述）检索只读动作目录，最多返回 5 条简要候选及 has_more 标记。purpose 取 lookup（核实事实，不过滤受限动作）、generation 或 replacement（应用环境默认与器械/动作排除）；task_* 与 excluded_* 为本次任务条件，不写入长期画像；精确筛选用 equipment/body_part/target/muscle_group。"
+SEARCH_EXERCISES_DESCRIPTION = "按语义查询（中英文/别名/描述）检索只读动作目录，最多返回 5 条简要候选及 has_more 标记。purpose 取 lookup（核实事实，不过滤受限动作）、generation 或 replacement（应用环境默认与器械/动作排除）；task_* 与 excluded_* 为本次任务条件，不写入长期画像；excluded_equipment 本次排除器械(lookup 亦生效)；精确筛选用 equipment/body_part/target/muscle_group。"
 GET_EXERCISE_DETAILS_DESCRIPTION = "按最多 5 个动作 ID 批量读取完整只读目录事实（含中英文步骤与重量口径），按输入顺序返回；未知、重复或超限报错。"
 __all__ = ["FRAMEWORK_ERRORS", "GET_EXERCISE_DETAILS_DESCRIPTION", "SEARCH_EXERCISES_DESCRIPTION", "bind_exercise_tools", "exercise_tool_declarations"]
 

@@ -16,6 +16,7 @@ from app.agent.tools.health import (
     bind_health_tools,
     health_tool_declarations,
 )
+from app.agent.tools.memory import memory_tool_declarations
 from app.ai.messages import ToolCall
 from app.application.business.retrieval_response import DETAILS_BUDGET, SEARCH_BUDGET
 from app.domain.business.models import (
@@ -232,7 +233,18 @@ async def test_concurrent_prepare_tool_calls_do_not_cross_contaminate() -> None:
 
 def test_all_business_tools_count_and_non_wrapped_default_path_intact() -> None:
     decls = business_tool_declarations()
-    assert len(decls) == 20
+    names = [d.name for d in decls]
+    core_names = {
+        "get_profile", "search_exercises", "get_exercise_details", "calculate_date",
+        "prepare_profile_update", "get_profile_update_status", "get_pending_proposal",
+        "cancel_pending_proposal", "get_workout", "list_workouts", "prepare_workout",
+        "get_workout_save_status", "get_current_plan", "get_plan", "list_plans",
+        "prepare_plan", "get_plan_save_status", "prepare_plan_import",
+        "prepare_plan_adjustment", "get_sleep_summary",
+    }
+    memory_names = {d.name for d in memory_tool_declarations()}
+    assert len(names) == len(set(names))
+    assert set(names) == core_names | memory_names
 
     class StrictArgs(BaseModel):
         model_config = ConfigDict(extra="forbid", strict=True)

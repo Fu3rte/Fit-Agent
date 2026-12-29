@@ -63,7 +63,7 @@ def test_langfuse_cli_defaults_use_rebuild_v7(monkeypatch):
 
     monkeypatch.setattr(ls, "sync_command", fake_sync)
     monkeypatch.setattr(ls, "run_experiment", fake_run)
-    monkeypatch.setattr(ls, "asyncio", SimpleNamespace(run=run_coroutine), raising=False)
+    monkeypatch.setattr(ls, "asyncio", SimpleNamespace(run=run_coroutine))
     from evaluation.scenarios import DEFAULT_VERSION_DIR
 
     monkeypatch.setattr(sys, "argv", ["langfuse_scenarios", "sync"])

@@ -875,7 +875,7 @@ def test_cancel_driving_capture_requires_session_and_run():
     ev = CancelEvidence(tool_call_id="shared-call", business_kind="profile", proposal_id=str(uuid4()), result={}, session_id="session-a", run_id="run-a", request_entry_id="request-a", source_entry_id="source-entry", result_entry_id="result-entry")
     os_, or_, same = _cap("session-b", "run-a", "shared-call"), _cap("session-a", "run-b", "shared-call"), _cap("session-a", "run-a", "shared-call")
     assert _cancel_driving_capture([os_, or_], ev) is None and _cancel_driving_capture([os_, same], ev) is same
-    fb = _cap("session-a", "run-a", "another-call", request_entry_id="request-a")
+    fb = _cap("session-a", "run-a", "another-call", req_id="request-a")
     assert _cancel_driving_capture([fb, os_], ev) is fb
 
 
