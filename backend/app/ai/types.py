@@ -55,6 +55,9 @@ class CallObservation(Protocol):
 class LlmContext(TypedDict):
     messages: list[M.Message]
 
+ReasoningEffort: TypeAlias = Literal["low", "medium", "high"]
+DREAMER_REASONING_EFFORT: ReasoningEffort = "high"
+
 class StreamOptions(TypedDict):
     api_key: str
     signal: NotRequired[Event | None]
@@ -67,6 +70,7 @@ class StreamOptions(TypedDict):
     retry_policy: NotRequired[RetryPolicy | None]
     max_tokens: NotRequired[int | None]
     temperature: NotRequired[float | None]
+    reasoning_effort: NotRequired[ReasoningEffort | None]
     headers: NotRequired[dict[str, str] | None]
     observation: NotRequired[CallObservation | None]
     observation_factory: NotRequired[Callable[[], CallObservation | None] | None]

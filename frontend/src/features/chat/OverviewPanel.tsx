@@ -20,7 +20,7 @@ export const OverviewPanel = memo(({
 }) => (
   <aside
     aria-label="Overview"
-    className="flex max-h-[calc(100vh-4.5rem)] w-full flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-lg shadow-black/[0.06] ring-1 ring-border/30 dark:shadow-black/40"
+    className="flex min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-lg shadow-black/[0.06] ring-1 ring-border/30 dark:shadow-black/40"
   >
     {!persistent ? (
       <div className="flex items-center justify-center px-5 py-8 text-sm text-muted-foreground">

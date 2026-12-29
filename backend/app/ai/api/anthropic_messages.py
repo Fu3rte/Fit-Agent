@@ -14,6 +14,7 @@ _STOP_REASONS: dict[str, M.StopReason] = {
     "end_turn": "stop", "max_tokens": "length", "tool_use": "toolUse",
     "pause_turn": "stop", "stop_sequence": "stop", "model_context_window_exceeded": "length",
 }
+_THINKING_BUDGETS: dict[str, int] = {"low": 2048, "medium": 8192, "high": 16384}
 
 def normalize_tool_call_id(identifier: str) -> str:
     msg = M.AssistantMessage(role="assistant", content=[M.ToolCall(type="toolCall", id=identifier, name="_", arguments={})], api=API, provider="_", model="_", usage=None, stop_reason="pending", timestamp=0)
@@ -78,7 +79,10 @@ def to_anthropic_request(messages: list[M.Message], model: T.ModelSpec, options:
         req["system"] = prompt
     if tools := get_current_tools(messages):
         req["tools"] = [_tool_declaration(t) for t in tools]
-    if (temp := options.get("temperature")) is not None:
+    if (effort := options.get("reasoning_effort")) is not None and max_tokens > 1024:
+        budget = min(_THINKING_BUDGETS[effort], max_tokens - 1024)
+        req["thinking"] = {"type": "enabled", "budget_tokens": budget}
+    elif (temp := options.get("temperature")) is not None:
         req["temperature"] = temp
     return req
 

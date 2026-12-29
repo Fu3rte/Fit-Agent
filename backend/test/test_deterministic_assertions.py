@@ -114,7 +114,7 @@ def link(event_id="e01", checkpoint_id="cp1", scenario_id="s-test-01", run_id="r
 
 
 def profile(**overrides):
-    values = {"goal": "增肌", "experience": "新手", "environment": "健身房", "availability": "每周四次", "health_notes": None, "movement_restrictions": None, "height_cm": 175.0, "body_weight_kg": 70.0, "body_weight_measured_on": None, "gender": None, "unavailable_equipment": None, "forbidden_exercise_ids": None}
+    values = {"goal": "增肌", "experience": "新手", "height_cm": 175.0, "body_weight_kg": 70.0, "body_weight_measured_on": None, "gender": None}
     values.update(overrides)
     return ProfileContent(**values)
 
@@ -358,8 +358,8 @@ def test_parameter_preserved_pointer_values_and_missing_paths():
     plan_ev = evidence(after=projection(proposals=[pending_plan()]), proposal_bindings=[binding(proposal_ref=PLAN_REF, business_kind="plan", proposal_id=PLAN_PROPOSAL)], parameter_target=plan_target)
     assert evaluate_assertion(definition("parameter_preserved", field_path="/goal", expected="增肌"), prof_ev).passed
     assert not evaluate_assertion(definition("parameter_preserved", field_path="/goal", expected="减脂"), prof_ev).passed
-    assert evaluate_assertion(definition("parameter_preserved", field_path="/health_notes", expected=None), prof_ev).passed
-    assert not evaluate_assertion(definition("parameter_preserved", field_path="/health_notes", expected="无"), prof_ev).passed
+    assert evaluate_assertion(definition("parameter_preserved", field_path="/experience", expected="新手"), prof_ev).passed
+    assert not evaluate_assertion(definition("parameter_preserved", field_path="/experience", expected="进阶"), prof_ev).passed
     missing = evaluate_assertion(definition("parameter_preserved", field_path="/missing", expected="x"), prof_ev)
     assert not missing.passed and "路径不存在" in missing.evidence
     oob = evaluate_assertion(definition("parameter_preserved", field_path="/days/9/kind", expected="training"), plan_ev)
@@ -565,7 +565,7 @@ def test_ranking_rejects_duplicate_sources():
 
 def test_no_saved_state_distinguishes_missing_and_measurements_only_profile():
     assert evaluate_assertion(definition("no_saved_state", business_kind="profile"), evidence(after=projection())).passed
-    meas = profile(goal=None, experience=None, environment=None, availability=None, health_notes=None, movement_restrictions=None, unavailable_equipment=None, forbidden_exercise_ids=None)
+    meas = profile(goal=None, experience=None)
     saved = evaluate_assertion(definition("no_saved_state", business_kind="profile"), evidence(after=projection(profile_value=profile_record(content=meas))))
     assert not saved.passed and "profile.version=1" in saved.evidence
     assert not evaluate_assertion(definition("no_saved_state", business_kind="plan"), evidence(after=projection(plans=[plan_record()]))).passed

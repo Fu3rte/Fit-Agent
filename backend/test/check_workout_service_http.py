@@ -167,7 +167,7 @@ async def check_constraints():
         session = await f.session("内容与绑定约束")
         exercise_id = next(iter(f.catalog.exercise_ids))
         profile = await propose(f, session, {"profile_id": 1, "base_profile_version": None,
-            "payload": payload(forbidden_exercise_ids=[exercise_id])})
+            "payload": payload()})
         assert (await f.confirm(profile)).status == "saved"
         actual = {"exercises": [{**CONTENT["exercises"][0], "exercise_id": exercise_id,
             "sets": [], "load_convention": None}], "notes": "真实受限动作"}

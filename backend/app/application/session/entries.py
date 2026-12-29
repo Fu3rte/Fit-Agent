@@ -23,9 +23,25 @@ from app.domain.session.models import (
 from app.domain.session.repository import SessionRepository
 
 
+def _message_plain_text(message) -> str:
+    content = message.content
+    if isinstance(content, str):
+        return content
+    return "".join(b.text for b in content if getattr(b, "type", None) == "text" and isinstance(getattr(b, "text", None), str))
+
+
 class SessionEntries:
-    def __init__(self, repository: SessionRepository, queries: SessionQueries, runs: SessionRuns) -> None:
-        self._repository, self._queries, self._runs = repository, queries, runs
+    def __init__(self, repository: SessionRepository, queries: SessionQueries, runs: SessionRuns, memory=None) -> None:
+        self._repository, self._queries, self._runs, self._memory = repository, queries, runs, memory
+    def attach_memory(self, memory) -> None:
+        self._memory = memory
+    async def _index_entry(self, entry: SessionMessageEntry) -> None:
+        if self._memory is None or entry.model_omitted or not entry.messages:
+            return
+        msg = entry.messages[0]
+        if msg.role not in {"user", "assistant"}:
+            return
+        await self._memory.index_session_entry(entry.session_id, entry.id, msg.role, _message_plain_text(msg), entry.created_at, is_active_branch=True)
     async def append_confirmation_entry(self, session_id: str, confirmation: SaveConfirmation) -> SessionMessageEntry:
         session = await self._queries.require_session(session_id)
         await self._queries.ensure_pairable(session_id, await self._repository.list_entries(session_id), session.active_leaf_id)
@@ -33,6 +49,7 @@ class SessionEntries:
         entry = SessionMessageEntry(session_id=session_id, id=new_id(), parent_id=session.active_leaf_id, run_id=None, type="message", messages=[UserMessage(role="user", content=confirmation.text, timestamp=now)], confirmation=confirmation, created_at=now)
         await self._repository.insert_entry(entry)
         await set_leaf(self._repository, session, entry.id, now)
+        await self._index_entry(entry)
         return entry
     async def _require_append_target(self, session_id: str, run_id: str, parent_id: str, label: str):
         run = await self._queries.require_run(session_id, run_id)
@@ -57,6 +74,8 @@ class SessionEntries:
             run = run.model_copy(update={"last_entry_id": entry.id})
             await self._repository.update_run(run)
             await set_leaf(self._repository, session, entry.id, now_ms())
+            if isinstance(entry, SessionMessageEntry):
+                await self._index_entry(entry)
             return outcome_cls(created=True, credential_detected=False, entry=entry, run=run)
     async def append_entry(self, entry: SessionMessageEntry, *, credentials: Sequence[str] = ()) -> AppendOutcome:
         if entry.run_id is None:

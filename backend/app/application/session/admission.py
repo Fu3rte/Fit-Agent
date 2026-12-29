@@ -65,6 +65,7 @@ async def admit_run(
     accept: Callable[..., Awaitable[OperationOutcome]], coordinator: SteeringCoordinator,
     business: BusinessService, executor: ThreadPoolExecutor, trace_store, cloud_trace,
     create_state: Callable[..., RunState], create_events: Callable,
+    memory=None, dream_scheduler=None,
 ) -> AdmissionResult:
     async with operation_lock(operation_id), session_gate(session_id):
         if (outcome := await operations.resolve_operation(operation_id, session_id, origin, operation_request, credentials=credentials(session_id))) is not None:
@@ -99,7 +100,7 @@ async def admit_run(
             state.run_scope, state.secrets, state.operation_id, state.origin, state.request_entry_id, state.coordinator = run_scope, secrets, operation_id, origin, run.request_entry_id, coordinator
             coordinator.open(session_id, run.id, lambda data: state.publish("steering_status", data))
             loop = asyncio.get_running_loop()
-            task = loop.create_task(coordinate(run, state, session_id, tools, model, secrets, queries, entries, run_lifecycle, business, coordinator, executor, loop, trace, trace_store, cloud_trace, create_events=create_events))
+            task = loop.create_task(coordinate(run, state, session_id, tools, model, secrets, queries, entries, run_lifecycle, business, coordinator, executor, loop, trace, trace_store, cloud_trace, create_events=create_events, memory=memory, dream_scheduler=dream_scheduler))
             state.task = task
             with runs_lock:
                 runs[state.run_id] = state

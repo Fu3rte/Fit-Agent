@@ -62,12 +62,6 @@ def profile_content(**overrides):
     values = {
         "goal": None,
         "experience": None,
-        "environment": None,
-        "availability": None,
-        "health_notes": None,
-        "movement_restrictions": None,
-        "unavailable_equipment": None,
-        "forbidden_exercise_ids": None,
         "height_cm": 175.0,
         "body_weight_kg": 70.0,
         "body_weight_measured_on": None,

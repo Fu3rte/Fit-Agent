@@ -140,25 +140,34 @@ def test_lookup_ignores_saved_restrictions_but_generation_applies_them():
     profile = ProfileContent(
         goal=None,
         experience=None,
-        environment=None,
-        availability=None,
-        health_notes=None,
-        movement_restrictions=None,
-        unavailable_equipment=[equipment],
-        forbidden_exercise_ids=[forbidden],
         height_cm=175,
         body_weight_kg=70,
         body_weight_measured_on=None,
     )
+    # 6-key ProfileContent carries no retrieval restrictions even in generation mode.
+    gen_from_profile = evaluate_search_conditions(
+        CatalogSearchArguments(purpose="generation", name="卧推"),
+        profile,
+        catalog,
+        mappings,
+    )
+    assert equipment in gen_from_profile.conditions.available_equipment
+    assert forbidden not in gen_from_profile.conditions.excluded_ids
+
+    projection = RetrievalProfile(
+        environment=None,
+        unavailable_equipment=[equipment],
+        forbidden_exercise_ids=[forbidden],
+    )
     lookup = evaluate_search_conditions(
         CatalogSearchArguments(purpose="lookup", name="卧推"),
-        profile,
+        projection,
         catalog,
         mappings,
     )
     generation = evaluate_search_conditions(
         CatalogSearchArguments(purpose="generation", name="卧推"),
-        profile,
+        projection,
         catalog,
         mappings,
     )
@@ -166,13 +175,3 @@ def test_lookup_ignores_saved_restrictions_but_generation_applies_them():
     assert forbidden not in lookup.conditions.excluded_ids
     assert equipment not in generation.conditions.available_equipment
     assert forbidden in generation.conditions.excluded_ids
-    projection = RetrievalProfile(
-        environment=None,
-        unavailable_equipment=[equipment],
-        forbidden_exercise_ids=[forbidden],
-    )
-    for purpose in ("lookup", "generation", "replacement"):
-        arguments = CatalogSearchArguments(purpose=purpose, name="卧推")
-        assert evaluate_search_conditions(arguments, projection, catalog, mappings) == (
-            evaluate_search_conditions(arguments, profile, catalog, mappings)
-        )

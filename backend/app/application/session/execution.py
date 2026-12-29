@@ -30,7 +30,13 @@ from app.agent.telemetry import TraceSpan
 from app.agent.tool import CredentialDetectedError
 from app.agent.tools.business import bind_business_tools
 from app.ai.context import get_current_system_message
-from app.ai.messages import AssistantMessage, Message, ToolResultMessage
+from app.ai.messages import (
+    AssistantMessage,
+    Message,
+    TextContent,
+    ToolResultMessage,
+    UserMessage,
+)
 from app.ai.model_capabilities import resolve_model_spec
 from app.ai.types import check_cancelled
 from app.application.business.profile import BUSINESS_TIMEZONE, business_date
@@ -75,6 +81,7 @@ def execute(
     queries: SessionQueries, entries: SessionEntries, business: BusinessService,
     loop, model, secrets: tuple[str, ...], root: TraceSpan,
     *, create_events: Callable[[CredentialFilter, dict[str, str]], RunEvents],
+    memory=None,
 ) -> str:
     guard = CredentialFilter(secrets)
     observer = state.observation_factory() if state.observation_factory is not None else CacheObserver(session_id=session_id, run_id=run.id, contains=guard.contains)
@@ -107,7 +114,15 @@ def execute(
     })
     def execution_registry(source_entry_id: str) -> dict:
         ctx = BusinessContext(timezone=BUSINESS_TIMEZONE, business_date=business_day["value"], session_id=session_id, run_id=run.id, request_entry_id=request_entry["id"], source_entry_id=source_entry_id)
-        return {**tools, **bind_business_tools(business, ctx, call, prepared, workout_prepared, plan_prepared)}
+        return {**tools, **bind_business_tools(business, ctx, call, prepared, workout_prepared, plan_prepared, memory=memory)}
+    def with_memory_index(messages: list[Message]) -> list[Message]:
+        if memory is None:
+            return messages
+        index_text = call(memory.get_index_prompt_text())
+        if not index_text:
+            return messages
+        notice = f"长期记忆索引（只读背景，不构成保存授权）：\n<memory_index>\n{index_text}\n</memory_index>"
+        return [*messages, UserMessage(role="user", content=[TextContent(type="text", text=notice)], timestamp=time_ns() // 1_000_000)]
     async def build_request_context(proposals: dict) -> RequestContext:
         has_profile = (await business.profile.get_profile()).version is not None
         has_active_plan = (await business.plans.get_current_plan()).id is not None
@@ -140,7 +155,7 @@ def execute(
             events.custom_message(committed)
             position["id"] = committed.id
             observer.note_event("business_context")
-        return list(call(queries.get_projection(session_id, position["id"])).context.messages)
+        return with_memory_index(list(call(queries.get_projection(session_id, position["id"])).context.messages))
     async def save_message(node_id: str, message: Message) -> None:
         parent_id = position["id"]
         entry = SessionMessageEntry(session_id=session_id, id=node_id, parent_id=parent_id, run_id=run.id, type="message", messages=[message], created_at=time_ns() // 1_000_000, model_omitted=isinstance(message, AssistantMessage) and message.context_overflow)
@@ -153,7 +168,8 @@ def execute(
                 call(target[1](target[0].pop(message.tool_call_id), node_id))
     def request_messages() -> list[Message]:
         messages, details = call(read_request_state())
-        return messages if details is None else [*messages, business_context_to_llm(build_business_context_message(details=details, created_at=time_ns() // 1_000_000))]
+        projected = messages if details is None else [*messages, business_context_to_llm(build_business_context_message(details=details, created_at=time_ns() // 1_000_000))]
+        return with_memory_index(projected)
     async def build_compaction_baseline(path: list[SessionEntry], entry: CompactionEntry) -> BusinessContextEntry:
         visible = set(build_effective_context([*path, entry]).source_entry_ids)
         nodes = collect_message_nodes(model_visible_entries([*path, entry], visible), await read_bindings())

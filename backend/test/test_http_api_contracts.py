@@ -97,7 +97,7 @@ def test_all_json_routes_declare_nonempty_response_schema():
         for path, methods in sorted(schema["paths"].items())
         for method, op in methods.items()
     ]
-    assert len(operations) == 41
+    assert len(operations) == 46
     for method, path, op in operations:
         json_resp = op["responses"]["200"]["content"]["application/json"]["schema"]
         assert json_resp and json_resp != {}, f"{method} {path} missing response_model schema"
@@ -186,7 +186,7 @@ def test_export_openapi_script(tmp_path: Path):
     assert res.returncode == 0, res.stderr
     openapi_data = json.loads((out_dir / "openapi.json").read_text(encoding="utf-8"))
     sse_data = json.loads((out_dir / "sse-events.schema.json").read_text(encoding="utf-8"))
-    assert len(openapi_data["paths"]) == 38
+    assert len(openapi_data["paths"]) == 42
     assert "turn_start" in sse_data["discriminator"]["mapping"]
 
     res_stdout = subprocess.run([sys.executable, str(script), "--stdout"], capture_output=True, text=True, check=False, timeout=30)

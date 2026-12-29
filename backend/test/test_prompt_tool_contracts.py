@@ -39,7 +39,7 @@ def test_business_tools_bound_order_matches_declarations_without_duplicates() ->
         request_entry_id="re",
         source_entry_id="se",
     )
-    bound = bind_business_tools(MagicMock(), context, lambda *a, **kw: None, {}, {})
+    bound = bind_business_tools(MagicMock(), context, lambda *a, **kw: None, {}, {}, memory=MagicMock())
     decl_names = [t.name for t in business_tool_declarations()]
     assert len(decl_names) == len(set(decl_names))
     assert list(bound) == decl_names

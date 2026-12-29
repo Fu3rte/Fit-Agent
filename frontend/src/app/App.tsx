@@ -54,7 +54,7 @@ function ThemeToggle() {
 function SidebarToggle() {
   const { state } = useSidebar();
   return (
-    <div className={cn("absolute top-8 z-20 transition-[left] duration-200 ease-linear", state === "collapsed" ? "left-6" : "left-[calc(var(--sidebar-width)-3.5rem)]")}>
+    <div className={cn("absolute top-8 z-20 transition-[left] duration-200 ease-linear motion-reduce:transition-none", state === "collapsed" ? "left-6" : "left-[calc(var(--sidebar-width)-3.5rem)]")}>
       <SidebarTrigger className="cursor-pointer" />
     </div>
   );
@@ -89,7 +89,7 @@ export default function App() {
   return (
     <TooltipProvider>
       <GlobalToaster />
-      <SidebarProvider className="relative h-screen">
+      <SidebarProvider className="relative h-dvh">
         <Sidebar>
           <SidebarHeader className="px-6 pt-8 pb-6">
             <h1 className="font-display text-2xl font-light tracking-tight">Fit-Agent</h1>

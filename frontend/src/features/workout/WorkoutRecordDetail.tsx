@@ -19,7 +19,7 @@ export default function WorkoutRecordDetail({ record, fetching, className, onBac
               <ChevronLeft aria-hidden />返回列表
             </Button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 [scrollbar-width:none]">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-6">
             <h2 className="font-display text-4xl leading-none font-light tracking-tight tabular-nums">{record.performed_on}</h2>
             <p className="mt-2 text-sm tabular-nums text-muted-foreground">{describeWorkoutContent(record.content)}</p>
             <div className="mt-6"><WorkoutFields content={record.content} /></div>

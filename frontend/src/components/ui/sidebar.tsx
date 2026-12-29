@@ -48,9 +48,9 @@ function Sidebar({ className, children, ...props }: React.ComponentProps<"div">)
   const { state } = useSidebar();
   return (
     <div className="group peer text-sidebar-foreground" data-state={state} data-collapsible={state === "collapsed" ? "offcanvas" : ""}>
-      <div className="relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear group-data-[collapsible=offcanvas]:w-0" />
-      <div className={cn(
-        "fixed inset-y-0 left-0 z-10 flex h-svh w-(--sidebar-width) border-r border-sidebar-border transition-[left] duration-200 ease-linear group-data-[collapsible=offcanvas]:-left-(--sidebar-width)",
+      <div className="relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear group-data-[collapsible=offcanvas]:w-0 max-md:w-0 motion-reduce:transition-none" />
+      <div id="app-sidebar" className={cn(
+        "fixed inset-y-0 left-0 z-10 flex h-dvh w-(--sidebar-width) border-r border-sidebar-border transition-[translate,visibility] duration-200 ease-linear group-data-[collapsible=offcanvas]:-translate-x-full group-data-[collapsible=offcanvas]:invisible",
         className,
       )} {...props}>
         <div data-sidebar="sidebar" className="flex h-full w-full flex-col bg-sidebar">{children}</div>
@@ -60,11 +60,11 @@ function Sidebar({ className, children, ...props }: React.ComponentProps<"div">)
 }
 
 function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar();
+  const { open, toggleSidebar } = useSidebar();
   return (
-    <Button data-sidebar="trigger" variant="ghost" size="icon" className={cn("size-8 hover:bg-foreground/10 active:bg-foreground/15", className)}
+    <Button data-sidebar="trigger" variant="ghost" size="icon" aria-expanded={open} aria-controls="app-sidebar" className={cn("size-8 hover:bg-foreground/10 active:bg-foreground/15", className)}
       onClick={(e) => { onClick?.(e); toggleSidebar(); }} {...props}>
-      <PanelLeft /><span className="sr-only">切换侧边栏</span>
+      <PanelLeft aria-hidden /><span className="sr-only">切换侧边栏</span>
     </Button>
   );
 }
@@ -73,7 +73,7 @@ const SidebarHeader = ({ className, ...props }: React.ComponentProps<"div">) => 
   <div data-sidebar="header" className={cn("flex shrink-0 flex-col gap-2", className)} {...props} />
 );
 const SidebarContent = ({ className, ...props }: React.ComponentProps<"div">) => (
-  <div data-sidebar="content" className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto", className)} {...props} />
+  <div data-sidebar="content" className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-contain", className)} {...props} />
 );
 const SidebarFooter = ({ className, ...props }: React.ComponentProps<"div">) => (
   <div data-sidebar="footer" className={cn("flex shrink-0 flex-col gap-2", className)} {...props} />

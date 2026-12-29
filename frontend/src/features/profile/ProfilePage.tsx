@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { getProfile } from "@/lib/api";
 import { getWearableStatus } from "@/lib/healthApi";
 import { HEALTH_CONFIG_QUERY_KEY } from "@/lib/query";
+import MemoryPreviewCard from "./MemoryPreviewCard";
 import ProfileFields from "./ProfileFields";
 
 const SleepCard = lazy(() => import("@/features/health/SleepCard"));
@@ -25,10 +26,11 @@ export default function ProfilePage() {
               {profile.data.version === null && <CardDescription>尚未建档</CardDescription>}
             </CardHeader>
             {profile.data.content !== null && (
-              <CardContent><ProfileFields content={profile.data.content} /></CardContent>
+              <CardContent className="@container"><ProfileFields content={profile.data.content} /></CardContent>
             )}
           </Card>
         )}
+        <MemoryPreviewCard />
         {wearable.data?.enabled && (
           <Suspense fallback={null}>
             <SleepCard />

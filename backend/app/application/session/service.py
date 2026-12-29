@@ -30,11 +30,11 @@ from app.domain.session.repository import SessionRepository
 
 
 class SessionService:
-    def __init__(self, repository: SessionRepository, snapshots: SnapshotStore | None = None, *, project_root: Path | None = None) -> None:
-        self._repository, self._snapshots, self._project_root = repository, snapshots, project_root or PROJECT_ROOT
+    def __init__(self, repository: SessionRepository, snapshots: SnapshotStore | None = None, *, project_root: Path | None = None, memory=None) -> None:
+        self._repository, self._snapshots, self._project_root, self._memory = repository, snapshots, project_root or PROJECT_ROOT, memory
         self.queries = SessionQueries(repository)
-        self.runs = SessionRuns(repository, self.queries)
-        self.entries = SessionEntries(repository, self.queries, self.runs)
+        self.runs = SessionRuns(repository, self.queries, memory=memory)
+        self.entries = SessionEntries(repository, self.queries, self.runs, memory=memory)
         self.operations = SessionOperations(repository, self.queries)
         self.attachments = SessionAttachments(repository, self.queries, project_root=self._project_root)
         self.removal = ContentRemoval(repository)
@@ -43,6 +43,10 @@ class SessionService:
     def attach_snapshots(self, snapshots: SnapshotStore) -> None:
         self._snapshots = snapshots
         self.removal.attach_snapshots(snapshots)
+    def attach_memory(self, memory) -> None:
+        self._memory = memory
+        self.runs.attach_memory(memory)
+        self.entries.attach_memory(memory)
     async def create_session(self, session_id: str, title: str, *, credentials: Sequence[str] = ()) -> Session:
         return (await self.create_session_result(session_id, title, credentials=credentials))[1]
     async def create_session_result(self, session_id: str, title: str, *, credentials: Sequence[str] = ()) -> tuple[bool, Session]:
@@ -63,6 +67,8 @@ class SessionService:
             await self._repository.defer_foreign_keys()
             if self._snapshots is not None:
                 await self._snapshots.remove_for_session(session_id)
+            if self._memory is not None:
+                await self._memory.cleanup_session_fts(session_id)
             await self._repository.delete_session(session_id)
     async def _commit_user_run(self, session: Session, command, kind: str, parent_id: str | None, text: str, attachments, now: int, user_ts: int) -> OperationOutcome:
         user_entry = SessionMessageEntry(session_id=command.session_id, id=new_id(), parent_id=parent_id, run_id=None, type="message", messages=[UserMessage(role="user", content=text, timestamp=user_ts)], created_at=now)
@@ -72,6 +78,8 @@ class SessionService:
         await self._repository.insert_run(run)
         op = await self.operations.record_operation(command.operation_id, command.session_id, kind, command.request, run.id, accepted_attachments=attachments)
         await set_leaf(self._repository, session, user_entry.id, now)
+        if self._memory is not None:
+            await self._memory.index_session_entry(command.session_id, user_entry.id, "user", text, now, is_active_branch=True)
         return OperationOutcome(created=True, operation=op, run=run, steering=None)
     async def _require_user_target(self, session_id: str, entry_id: str, msg: str):
         target = await self.queries.require_message_entry(session_id, entry_id)
@@ -120,7 +128,10 @@ class SessionService:
                 raise AttachmentError("invalid_request", "请求必须包含文字或附件")
             attachments = await self.attachments.accept_attachments(command.session_id, inputs, created, ts, credentials)
             await self.removal.remove_content(command.session_id, target.id, entries, include_target=True)
-            return await self._commit_user_run(session, command, "edit", target.parent_id, req.text, attachments, ts, ts)
+            outcome = await self._commit_user_run(session, command, "edit", target.parent_id, req.text, attachments, ts, ts)
+            if self._memory is not None:
+                await self._memory.sync_session_entries(command.session_id)
+            return outcome
     async def accept_regenerate(self, command: RegenerateCommand, *, credentials: Sequence[str] = ()) -> OperationOutcome:
         req = command.request
         reject_credentials(command.model_dump(exclude_unset=True), credentials)
@@ -142,6 +153,8 @@ class SessionService:
             await self._repository.insert_run(run)
             op = await self.operations.record_operation(command.operation_id, command.session_id, "regenerate", req, run.id, accepted_attachments=attachments)
             await set_leaf(self._repository, session, target.id, ts)
+            if self._memory is not None:
+                await self._memory.sync_session_entries(command.session_id)
             return OperationOutcome(created=True, operation=op, run=run, steering=None)
     async def accept_steering(self, command: SteeringCommand, *, credentials: Sequence[str] = ()) -> OperationOutcome:
         req = command.request

@@ -237,6 +237,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/dream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger Dream */
+        post: operations["trigger_dream_api_memory_dream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/dreams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Dreams */
+        get: operations["list_dreams_api_memory_dreams_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Memory Preview */
+        get: operations["get_memory_preview_api_memory_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/{wiki_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Memory Detail */
+        get: operations["get_memory_detail_api_memory__wiki_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Memory */
+        delete: operations["delete_memory_api_memory__wiki_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans": {
         parameters: {
             query?: never;
@@ -658,6 +727,8 @@ export interface components {
             context_window?: number | null;
             /** First Text Ms */
             first_text_ms?: number | null;
+            /** First Tool Name */
+            first_tool_name?: string | null;
             /** Model Calls */
             model_calls?: number | null;
             /** Origin */
@@ -666,6 +737,10 @@ export interface components {
             recovery_budget_used?: number | null;
             /** Request Budget Used */
             request_budget_used?: number | null;
+            /** Skills Read */
+            skills_read?: string[] | null;
+            /** Tool Error Count */
+            tool_error_count?: number | null;
             /** Turn Count */
             turn_count?: number | null;
         };
@@ -1148,6 +1223,56 @@ export interface components {
             /** Run Id */
             run_id: string | null;
         };
+        /** DreamRun */
+        DreamRun: {
+            /** Error Summary */
+            error_summary?: string | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /** Id */
+            id: string;
+            /** Input Watermark */
+            input_watermark?: string | null;
+            /** Output Watermark */
+            output_watermark?: string | null;
+            /** Started At */
+            started_at: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "completed" | "failed" | "cancelled";
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "light" | "deep";
+            /** Token Usage */
+            token_usage?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            /** Trigger Reason */
+            trigger_reason: string;
+        };
+        /** DreamRunListResponse */
+        DreamRunListResponse: {
+            /** Runs */
+            runs: components["schemas"]["DreamRun"][];
+        };
+        /** DreamTriggerRequest */
+        DreamTriggerRequest: {
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "light" | "deep";
+        };
+        /** DreamTriggerResponse */
+        DreamTriggerResponse: {
+            run?: components["schemas"]["DreamRun"] | null;
+        };
         /** EditPayload */
         EditPayload: {
             /** Attachments */
@@ -1245,6 +1370,117 @@ export interface components {
             updated_at: number;
         };
         JsonValue: unknown;
+        /** MemoryCitation */
+        MemoryCitation: {
+            /** Created At */
+            created_at: number;
+            /** Entry Created At */
+            entry_created_at: number;
+            /** Entry Id */
+            entry_id: string;
+            /** Id */
+            id: string;
+            /** Quote */
+            quote: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Session Id */
+            session_id: string;
+            /**
+             * Support Kind
+             * @enum {string}
+             */
+            support_kind: "supports" | "contradicts" | "mentions";
+            /** Wiki Id */
+            wiki_id: string;
+        };
+        /** MemoryDeleteResponse */
+        MemoryDeleteResponse: {
+            /** Deleted */
+            deleted: boolean;
+            /** Id */
+            id: string;
+        };
+        /** MemoryLink */
+        MemoryLink: {
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "related" | "causes" | "mitigates" | "constrains";
+            /** Source Id */
+            source_id: string;
+            /** Target Id */
+            target_id: string;
+        };
+        /** MemoryPreviewResponse */
+        MemoryPreviewResponse: {
+            /** Items */
+            items: components["schemas"]["MemoryWikiEntry"][];
+            /** Last Dream At */
+            last_dream_at?: number | null;
+            /** Total Active */
+            total_active: number;
+        };
+        /** MemoryWikiDetail */
+        MemoryWikiDetail: {
+            /** Citations */
+            citations?: components["schemas"]["MemoryCitation"][];
+            entry: components["schemas"]["MemoryWikiEntry"];
+            /** History */
+            history?: components["schemas"]["MemoryWikiEntry"][];
+            /** Links */
+            links?: components["schemas"]["MemoryLink"][];
+        };
+        /** MemoryWikiEntry */
+        MemoryWikiEntry: {
+            /** Body */
+            body: string;
+            /** Confidence */
+            confidence: number;
+            /** Created At */
+            created_at: number;
+            /** Created By Run Id */
+            created_by_run_id?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Is Pinned
+             * @default false
+             */
+            is_pinned?: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "preference" | "fact" | "constraint" | "injury" | "goal" | "habit" | "summary";
+            /** Last Confirmed At */
+            last_confirmed_at: number;
+            /** Merged Into Id */
+            merged_into_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "stale" | "superseded" | "archived";
+            /** Summary */
+            summary: string;
+            /** Supersedes Id */
+            supersedes_id?: string | null;
+            /** Title */
+            title: string;
+            /** Topic Key */
+            topic_key: string;
+            /** Updated At */
+            updated_at: number;
+            /** Valid From */
+            valid_from: number;
+            /** Valid Until */
+            valid_until?: number | null;
+        };
         /** ModelAttributes */
         ModelAttributes: {
             /** Attempt Count */
@@ -1471,30 +1707,18 @@ export interface components {
         };
         /** ProfileContent */
         ProfileContent: {
-            /** Availability */
-            availability: string | null;
             /** Body Weight Kg */
             body_weight_kg: number;
             /** Body Weight Measured On */
             body_weight_measured_on: string | null;
-            /** Environment */
-            environment: string | null;
             /** Experience */
             experience: string | null;
-            /** Forbidden Exercise Ids */
-            forbidden_exercise_ids: string[] | null;
             /** Gender */
             gender?: ("male" | "female") | null;
             /** Goal */
             goal: string | null;
-            /** Health Notes */
-            health_notes: string | null;
             /** Height Cm */
             height_cm: number;
-            /** Movement Restrictions */
-            movement_restrictions: string | null;
-            /** Unavailable Equipment */
-            unavailable_equipment: string[] | null;
         };
         /** ProfileResponse */
         ProfileResponse: {
@@ -3025,6 +3249,166 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SleepSummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_dream_api_memory_dream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DreamTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamTriggerResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_dreams_api_memory_dreams_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                tier?: ("light" | "deep") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamRunListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_preview_api_memory_preview_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_detail_api_memory__wiki_id__get: {
+        parameters: {
+            query?: {
+                include_history?: boolean;
+            };
+            header?: never;
+            path: {
+                wiki_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWikiDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_api_memory__wiki_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wiki_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDeleteResponse"];
                 };
             };
             /** @description Validation Error */

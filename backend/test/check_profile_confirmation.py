@@ -5,6 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from app.agent.tool import run_tool_call
 from app.agent.tools.business import bind_business_tools, business_tool_declarations
 from app.ai.messages import (
@@ -71,10 +73,8 @@ EXPECTED_TOOLS = {
     "get_pending_proposal", "cancel_pending_proposal", "prepare_plan_import", "prepare_plan_adjustment",
 }
 FULL_PROFILE = {
-    "goal": "增肌", "experience": "新手", "environment": "健身房", "availability": "每周四次",
-    "health_notes": None, "movement_restrictions": "避免肩部过顶",
+    "goal": "增肌", "experience": "新手",
     "height_cm": 175.5, "body_weight_kg": 70.5, "body_weight_measured_on": "2026-01-02",
-    "unavailable_equipment": [], "forbidden_exercise_ids": [],
     "gender": "male",
 }
 PREPARE_FIELDS = {"proposal_id", "profile_id", "base_profile_version", "payload"}
@@ -582,13 +582,14 @@ async def check_tool_envelopes(root: Path) -> dict:
 
         message = await fixture.invoke(PREPARE, prepare_arguments(1, payload(unavailable_equipment=["不存在的器械"])), context)
         assert message.is_error is True
-        body = envelope(message)
-        assert set(body) == {"code", "message", "errors"} and body["code"] == "invalid_business_payload", body
-        assert len(body["errors"]) == 1 and set(body["errors"][0]) == {"path", "message"}
-        assert body["errors"][0]["path"] == "/payload/unavailable_equipment/0"
+        assert "参数校验失败" in message_text(message)
 
-        error = await rejection(fixture.business.profile.prepare_profile_update(context, proposal_model(1, payload(forbidden_exercise_ids=["9999"]))))
-        assert error.code == "invalid_business_payload" and error.detail()["errors"][0]["path"] == "/payload/forbidden_exercise_ids/0"
+        try:
+            proposal_model(1, payload(forbidden_exercise_ids=["9999"]))
+        except ValidationError:
+            pass
+        else:
+            raise AssertionError("已移除字段未被拒绝")
 
         blank = await fixture.invoke(PREPARE, prepare_arguments(1, payload(goal="   ")), context)
         assert blank.is_error is True and len(blank.content) == 1
@@ -600,7 +601,7 @@ async def check_tool_envelopes(root: Path) -> dict:
         assert set(details["items"][0]) == {"id", "name", "body_part", "equipment", "target", "muscle_group", "secondary_muscles", "load_convention", "steps"}, details["items"][0]
         profile = await fixture.invoke(GET_PROFILE, {}, context)
         assert profile.is_error is False and profile.role == "toolResult" and envelope(profile)["version"] == 1
-        return {"failures": failures, "payload_errors": body["errors"]}
+        return {"failures": failures}
     finally:
         await fixture.close()
 

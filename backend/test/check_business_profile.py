@@ -217,16 +217,16 @@ async def check_argument_preparation(root: Path) -> dict:
     fixture = await Fixture(root / "argument-preparation.db").seeded()
     try:
         session_id = await fixture.session("画像参数预处理")
-        arguments = prepare_arguments("None", payload(health_notes="None"))
+        arguments = prepare_arguments("None", payload(experience="None"))
         original = deepcopy(arguments)
         ids = await propose(fixture, session_id, arguments)
         assert arguments == original
         result = envelope(ids["result_message"])
         assert result["base_profile_version"] is None
-        assert result["payload"]["health_notes"] == "None"
+        assert result["payload"]["experience"] == "None"
         snapshot = await fixture.snapshot(ids["proposal"])
         assert snapshot.base_profile_version is None
-        assert snapshot.payload.health_notes == "None"
+        assert snapshot.payload.experience == "None"
         assert (await fixture.business.profile.get_profile()).version is None
 
         context = fixture.save_context(ids)
@@ -258,7 +258,7 @@ async def check_argument_preparation(root: Path) -> dict:
                 {"profile_id": 1, "payload": payload()},
                 {**arguments, "profile_id": "1"},
                 {**arguments, "extra": "None"},
-                prepare_arguments("None", payload(unavailable_equipment="None")),
+                prepare_arguments("None", payload(body_weight_measured_on="None")),
             ]
         )
         for value in invalid:
@@ -285,19 +285,6 @@ async def check_payload_errors(root: Path) -> dict:
         session_id = await fixture.session("画像校验会话")
         context = fixture.context(session_id, new_id(), new_id())
 
-        async def errors(base, data: dict) -> list[dict]:
-            try:
-                await fixture.business.profile.prepare_profile_update(
-                    context,
-                    ProfileProposalArguments.model_validate(
-                        prepare_arguments(base, data)
-                    ),
-                )
-            except BusinessError as error:
-                assert error.code == "invalid_business_payload", error.detail()
-                return error.detail()["errors"]
-            raise AssertionError("非法画像未被拒绝")
-
         # 全空画像在参数构造阶段拒绝，不进入服务与数据库。
         try:
             ProfileProposalArguments.model_validate(
@@ -310,12 +297,16 @@ async def check_payload_errors(root: Path) -> dict:
         else:
             raise AssertionError("全空画像参数未被拒绝")
 
-        # 空白文本字段与重复列表项同样由参数 schema 拒绝。
+        # 空白文本字段与已移除旧键同样由参数 schema 拒绝。
         schema_rejected = []
         for data in (
             payload(goal="   "),
-            payload(unavailable_equipment=["barbell", "barbell"]),
-            payload(forbidden_exercise_ids=["0001", "  "]),
+            payload(unavailable_equipment=["barbell"]),
+            payload(forbidden_exercise_ids=["0001"]),
+            payload(environment="健身房"),
+            payload(availability="每周四次"),
+            payload(health_notes="无"),
+            payload(movement_restrictions="无"),
         ):
             message = await fixture.invoke(
                 PREPARE, prepare_arguments(None, data), context
@@ -323,23 +314,14 @@ async def check_payload_errors(root: Path) -> dict:
             assert message.is_error is True
             schema_rejected.append(message_text(message)[:48])
 
-        # 目录引用校验在服务层完成：返回字段路径与说明。
-        references = await errors(None, payload(unavailable_equipment=["不存在器械"]))
-        assert references[0]["path"] == "/payload/unavailable_equipment/0"
-        bad_id = await errors(None, payload(forbidden_exercise_ids=["9999"]))
-        assert bad_id[0]["path"] == "/payload/forbidden_exercise_ids/0"
-
-        # 合法目录引用可以保存：器械标识与动作 ID 均存在于目录。
-        valid = payload(
-            unavailable_equipment=["barbell"], forbidden_exercise_ids=["0001"]
-        )
+        # 合法六键画像可以保存。
+        valid = payload()
         ids = await propose(fixture, session_id, prepare_arguments(None, valid))
         saved = envelope(await fixture.tool_save(ids))
         assert saved["version"] == 1 and saved["content"] == valid
         profile = await fixture.business.profile.get_profile()
         assert profile.content.model_dump() == valid
         return {
-            "paths": [item[0]["path"] for item in (references, bad_id)],
             "schema_rejected": schema_rejected,
             "saved": saved,
         }
@@ -352,11 +334,11 @@ async def check_long_output_and_credentials(root: Path) -> dict:
     try:
         session_id = await fixture.session("长画像会话")
         first = await propose(fixture, session_id, prepare_arguments(None, payload()))
-        long_notes = "伤病情况" * 15000
+        long_notes = "训练经验" * 15000
         ids = await propose(
             fixture,
             session_id,
-            prepare_arguments(None, payload(health_notes=long_notes)),
+            prepare_arguments(None, payload(experience=long_notes)),
         )
         context = fixture.save_context(ids)
         tools = bind_business_tools(fixture.business, context, fixture.call, {}, {})
@@ -372,16 +354,16 @@ async def check_long_output_and_credentials(root: Path) -> dict:
         prepared = ids["result_message"]
         assert len(prepared.content) == 1
         assert len(message_text(prepared)) > 50_000
-        assert len(envelope(prepared)["payload"]["health_notes"]) == len(long_notes)
+        assert len(envelope(prepared)["payload"]["experience"]) == len(long_notes)
         # 新快照使同会话同目标画像的旧待确认快照失效。
         assert await fixture.status_of(first["proposal"]) == "invalidated"
 
         saved = envelope(await fixture.tool_save(ids))
         assert saved["version"] == 1
-        assert len(saved["content"]["health_notes"]) == len(long_notes)
+        assert len(saved["content"]["experience"]) == len(long_notes)
         queried = await fixture.invoke(GET_PROFILE, {}, context)
         assert len(queried.content) == 1
-        assert len(envelope(queried)["content"]["health_notes"]) == len(long_notes)
+        assert len(envelope(queried)["content"]["experience"]) == len(long_notes)
 
         # 截断区之后的模型凭据同样命中：结果不公开也不保存。
         from app.model_config import saved_api_key
@@ -394,7 +376,7 @@ async def check_long_output_and_credentials(root: Path) -> dict:
                     id="call-guarded",
                     name=PREPARE,
                     arguments=prepare_arguments(
-                        1, payload(health_notes="肩" * 60_000 + secret)
+                        1, payload(experience="练" * 60_000 + secret)
                     ),
                 )
             ],

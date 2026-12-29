@@ -173,7 +173,7 @@ export function WearableDialog({ onClose }: { onClose: () => void }) {
                 <>
                   <div className="flex justify-center">
                     <div className="rounded-lg bg-white p-3">
-                      <img src={qr.qr_data_url} alt="扫码配对二维码" className="size-48" />
+                      <img src={qr.qr_data_url} alt="扫码配对二维码" width={192} height={192} className="aspect-square size-48" />
                     </div>
                   </div>
                   <p className="text-center text-sm leading-relaxed text-foreground">

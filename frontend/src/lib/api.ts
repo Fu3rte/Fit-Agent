@@ -1,7 +1,7 @@
 import type {
   AgentStreamHeaders, AttachmentContentWire, CacheObservationListWire, ClientAttemptBody,
   ClientAttemptReceiptWire, ContextStreamWire, CurrentPlanWire, EditRunBody, EntryDetailWire, HistoryEntryWire,
-  HistoryRunWire, OperationQueryWire, PlanListWire, PlanRecordWire, ProfileResponseWire,
+  HistoryRunWire, MemoryPreviewResponseWire, OperationQueryWire, PlanListWire, PlanRecordWire, ProfileResponseWire,
   ProviderStatusWire, ProviderTestWire, ProviderWriteBody, ReActEvent, ReActRunBody,
   RegenerateRunBody, RunSteeringListWire, RunTraceWire, SaveConfirmationOperationWire,
   SaveConfirmationRequestWire, SendRunRepeatWire, SessionContextWire, SessionCreateBody,
@@ -269,6 +269,9 @@ export const getSaveConfirmation = (sessionId: string, operationId: string, sign
 
 export const getProfile = (signal?: AbortSignal) =>
   sessionRequest<ProfileResponseWire>("/api/profile", { method: "GET", signal });
+
+export const getMemoryPreview = (limit = 8, signal?: AbortSignal) =>
+  sessionRequest<MemoryPreviewResponseWire>(`/api/memory/preview?limit=${limit}`, { method: "GET", cache: "no-store", signal });
 
 interface WorkoutListQuery { date_from?: string; date_to?: string; page?: number; page_size?: number; }
 export const listWorkouts = (query: WorkoutListQuery = {}, signal?: AbortSignal) => {

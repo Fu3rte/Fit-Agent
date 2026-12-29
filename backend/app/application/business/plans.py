@@ -43,8 +43,6 @@ class PlanService:
     def _validate_plan(self, payload: object, profile: bm.ProfileContent | None, preparation_kind: bm.PlanPreparationKind = "generation") -> bm.PlanContent:
         content = lc.validate_content(bm.PlanContent, payload)
         failures: list[bm.BusinessFieldError] = []
-        forbidden = set(profile.forbidden_exercise_ids or ()) if profile is not None else set()
-        unavailable = set(profile.unavailable_equipment or ()) if profile is not None else set()
         for day_index, day in enumerate(content.days):
             path = f"/payload/days/{day_index}/exercises"
             if preparation_kind == "generation" and day.kind == "training" and not day.exercises:
@@ -61,8 +59,6 @@ class PlanService:
                 referenced = self._catalog.get(ex.exercise_id)
                 if referenced is None:
                     failures.append(bm.BusinessFieldError(path=prefix + "/exercise_id", message="动作 ID 必须存在于动作目录中。"))
-                elif ex.exercise_id in forbidden or referenced.equipment in unavailable:
-                    failures.append(bm.BusinessFieldError(path=prefix + "/exercise_id", message="动作不符合已保存画像的动作或器械限制。"))
         if failures:
             raise be.InvalidBusinessPayload(failures)
         return content

@@ -137,8 +137,8 @@ ZERO_USAGE = Usage(input=0, output=0, cache_read=0, cache_write=0, total_tokens=
 NOW = 1_760_000_000_000
 
 
-def _profile(goal="增肌", experience=None, environment=None, availability=None):
-    return ProfileContent(height_cm=170, body_weight_kg=70, body_weight_measured_on=None, goal=goal, experience=experience, environment=environment, availability=availability, health_notes=None, movement_restrictions=None, unavailable_equipment=None, forbidden_exercise_ids=None)
+def _profile(goal="增肌", experience=None):
+    return ProfileContent(height_cm=170, body_weight_kg=70, body_weight_measured_on=None, goal=goal, experience=experience)
 
 
 def _msg_entry(sid, eid, parent_id, run_id, msg, stamp):
@@ -245,7 +245,7 @@ async def test_initial_state_rejects_empty_profile_and_accepts_missing(dataset, 
 
     er = root / "empty"
     er.mkdir()
-    state["profile"] = dict.fromkeys(("goal", "experience", "environment", "availability", "health_notes", "movement_restrictions", "unavailable_equipment", "forbidden_exercise_ids"))
+    state["profile"] = dict.fromkeys(("goal", "experience"))
     async with open_runtime(er) as runtime:
         sid = str(uuid4())
         await runtime.service.create_session_result(sid, "empty")
@@ -269,7 +269,7 @@ async def test_projection_covers_all_workout_pages(root):
 
 
 async def test_initial_plan_and_workout_versions_are_preserved(root):
-    prof = _profile(goal="增肌", experience="中级", environment="健身房", availability="每周四练")
+    prof = _profile(goal="增肌", experience="中级")
     pl = PlanRecord(id=str(uuid4()), is_current=True, created_at=NOW, content=PlanContent(repeat=None, days=[{"kind": "training", "focus": "胸", "exercises": [], "notes": None}], notes=None, suggested_fields=[]))
     wk = WorkoutRecord(id=str(uuid4()), performed_on="2026-10-01", version=2, content=WorkoutContent(exercises=[WorkoutExercise(exercise_id="0001", name="动作", load_convention=None, sets=[WorkoutSet(reps=8, weight_kg=None, duration_seconds=None)])], notes=None), created_at=NOW, updated_at=NOW)
     state = {"profile": prof.model_dump(mode="json"), "plans": [pl.model_dump(mode="json")], "workouts": [wk.model_dump(mode="json")], "current_plan_id": pl.id, "now": "2026-10-18T09:00:00+08:00", "timezone": "Asia/Shanghai"}

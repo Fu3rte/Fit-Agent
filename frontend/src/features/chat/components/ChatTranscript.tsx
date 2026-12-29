@@ -225,7 +225,7 @@ function Entry(props: {
     if (prepared === null) return null;
     return (
       <Message align="start"><MessageContent>
-        <Bubble variant="secondary" align="start" className="w-full max-w-full"><BubbleContent className="w-full">{prepared.body}</BubbleContent></Bubble>
+        <Bubble variant="secondary" align="start" className="w-full max-w-full"><BubbleContent className="w-full @container">{prepared.body}</BubbleContent></Bubble>
         <ConfirmButton kind={prepared.kind} proposalId={prepared.proposalId} displayEntryId={entry.entry_id} proposals={proposals} attempts={attempts} open={confirmOpen} onConfirm={onConfirm} />
       </MessageContent></Message>
     );
@@ -364,13 +364,13 @@ export default function ChatTranscript(props: {
         <MessageScrollerViewport className="pt-10 pb-0">
           <div
             className={cn(
-              "min-h-full w-full transition-[padding-right]",
+              "min-h-full w-full transition-[padding-right] motion-reduce:transition-none",
               overviewOpen
-                ? "pr-[288px] duration-[240ms] ease-out xl:pr-[316px]"
+                ? "pr-(--overview-inset) duration-[240ms] ease-out"
                 : "pr-0 duration-[460ms] ease-in-out",
             )}
           >
-          <MessageScrollerContent aria-busy={rounds.some((r) => r.status === "running")} className="mx-auto w-full max-w-[min(840px,calc(100%-40px))] gap-10 px-[44px] pb-6">
+          <MessageScrollerContent aria-busy={rounds.some((r) => r.status === "running")} className="mx-auto w-full max-w-[min(840px,calc(100%-40px))] gap-10 px-[clamp(1rem,4cqi,2.75rem)] pb-6">
             {rounds.map((round) => {
               const suppressLengthError = round.status === "failed" && round.error === "回答达到输出上限，内容未完成" &&
                 round.entries.some((e) => e.kind === "assistant" && e.stop_reason === "length");
@@ -431,13 +431,13 @@ export default function ChatTranscript(props: {
                     <MessageScrollerItem messageId={`${round.id}:status`}>
                       {stoppingRoundId === round.id && (
                         <div className="flex items-center gap-2">
-                          <Loader2 role="status" aria-label="正在停止" className="size-4 animate-spin text-muted-foreground" />
+                          <Loader2 role="status" aria-label="正在停止" className="size-4 animate-spin text-muted-foreground motion-reduce:animate-none" />
                           <p role="status" className="text-sm text-muted-foreground">正在停止</p>
                         </div>
                       )}
                       {round.status === "running" && stoppingRoundId !== round.id && (
                         <div className="flex items-center gap-2">
-                          <Loader2 role="status" aria-label="执行中" className="size-4 animate-spin text-muted-foreground" />
+                          <Loader2 role="status" aria-label="执行中" className="size-4 animate-spin text-muted-foreground motion-reduce:animate-none" />
                           {round.compaction_id !== undefined && <p role="status" className="text-sm text-muted-foreground">压缩上下文</p>}
                         </div>
                       )}
@@ -465,8 +465,9 @@ export default function ChatTranscript(props: {
         </MessageScrollerViewport>
         <MessageScrollerButton
           className={cn(
+            "motion-reduce:transition-none",
             overviewOpen
-              ? "right-[308px] duration-[240ms] ease-out xl:right-[336px]"
+              ? "right-[calc(var(--overview-inset)+1.25rem)] duration-[240ms] ease-out"
               : "right-5 duration-[460ms] ease-in-out",
           )}
         />

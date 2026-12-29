@@ -74,6 +74,8 @@ async def launch_run(request: Request, *, session_id: str, operation_id: str, or
             credentials=st.active_secrets, prepare=prepare, accept=accept, coordinator=st.steering,
             business=st.business, executor=st.executor, trace_store=st.trace_store, cloud_trace=st.cloud_trace,
             create_state=RunState, create_events=HttpRunEvents,
+            memory=getattr(st, "memory", None),
+            dream_scheduler=getattr(st, "dream_scheduler", None),
         )
         return JSONResponse(send_result(operation_id, res.outcome.run)) if res.state is None else RunStream(res.state, stream(request, res.state))
     except AdmissionUnavailable as exc:

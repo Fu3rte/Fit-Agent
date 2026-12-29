@@ -59,12 +59,8 @@ const requireFieldPath = (v: unknown, f: string): string => {
   const t = requireNonBlank(v, f);
   return t.startsWith("/") ? t : fail(`${f} 无效。`);
 };
-const uniqueList = <T>(list: T[], key: (item: T) => string, msg: string): T[] =>
-  new Set(list.map(key)).size === list.length ? list : fail(msg);
-
 const PROPOSAL_STATUSES = ["pending", "processing", "saved", "invalidated", "conflicted"] as const;
-const TEXT_KEYS = ["goal", "experience", "environment", "availability", "health_notes", "movement_restrictions"] as const;
-const LIST_KEYS = ["unavailable_equipment", "forbidden_exercise_ids"] as const;
+const TEXT_KEYS = ["goal", "experience"] as const;
 const SAVE_ARGS_KEYS = ["proposal_id", "display_entry_id", "confirmation_entry_id"] as const;
 const STATUS_KEYS = ["proposal_id", "status", "result"] as const;
 const WORKOUT_LOAD_CONVENTIONS = ["per_implement", "barbell_total", "machine_display", "plates_total", "per_side", "added_weight", "assistance_weight"] as const;
@@ -101,7 +97,7 @@ function parseStatusResult<T extends { proposal_id: string }>(
 }
 
 export function parseProfileContent(value: unknown): ProfileContentWire {
-  const r = obj(value, [...TEXT_KEYS, ...LIST_KEYS, "height_cm", "body_weight_kg", "body_weight_measured_on", "gender"], "画像");
+  const r = obj(value, [...TEXT_KEYS, "height_cm", "body_weight_kg", "body_weight_measured_on", "gender"], "画像");
   const content: Partial<ProfileContentWire> = {
     height_cm: requirePositiveNumber(r.height_cm, "height_cm"),
     body_weight_kg: requirePositiveNumber(r.body_weight_kg, "body_weight_kg"),
@@ -109,9 +105,6 @@ export function parseProfileContent(value: unknown): ProfileContentWire {
     gender: nullable(r.gender, (v) => requireEnum(v, GENDERS, "gender"), "gender"),
   };
   for (const k of TEXT_KEYS) content[k] = nullableNonBlank(r[k], k);
-  for (const k of LIST_KEYS) {
-    content[k] = r[k] === null ? null : uniqueList(requireArray(r[k], k).map((x) => requireNonBlank(x, k)), (s) => s, `${k} 含重复项。`);
-  }
   return content as ProfileContentWire;
 }
 

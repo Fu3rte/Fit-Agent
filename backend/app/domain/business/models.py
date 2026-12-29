@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Annotated, Literal, Self, TypeAlias
+from typing import Annotated, Any, Literal, Self, TypeAlias
 
 from jsonpointer import JsonPointer, JsonPointerException
 from jsonschema import FormatChecker
@@ -12,9 +12,16 @@ from pydantic import (
     model_validator,
 )
 
-PROFILE_TEXT_FIELDS = ("goal", "experience", "environment", "availability", "health_notes", "movement_restrictions")
-PROFILE_LIST_FIELDS = ("unavailable_equipment", "forbidden_exercise_ids")
-PROFILE_FIELDS = PROFILE_TEXT_FIELDS + PROFILE_LIST_FIELDS + ("height_cm", "body_weight_kg", "body_weight_measured_on", "gender")
+PROFILE_TEXT_FIELDS = ("goal", "experience")
+PROFILE_FIELDS = PROFILE_TEXT_FIELDS + ("height_cm", "body_weight_kg", "body_weight_measured_on", "gender")
+LEGACY_PROFILE_KEYS = frozenset({
+    "environment",
+    "availability",
+    "health_notes",
+    "movement_restrictions",
+    "unavailable_equipment",
+    "forbidden_exercise_ids",
+})
 STANDARD_UUID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 LoadConvention: TypeAlias = Literal["per_implement", "barbell_total", "machine_display", "plates_total", "per_side", "added_weight", "assistance_weight"]
 Gender: TypeAlias = Literal["male", "female"]
@@ -112,28 +119,32 @@ class _StrictSaveRecord(_SaveRecordBase):
             raise ValueError("固定结果的快照标识与保存时间必须一致。")
         return self
 
+def _strip_legacy_profile_dict(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    return {k: v for k, v in value.items() if k not in LEGACY_PROFILE_KEYS}
+
 class ProfileContent(BusinessModel):
     goal: str | None
     experience: str | None
-    environment: str | None
-    availability: str | None
-    health_notes: str | None
-    movement_restrictions: str | None
-    unavailable_equipment: list[str] | None
-    forbidden_exercise_ids: list[str] | None
     height_cm: float = Field(gt=0)
     body_weight_kg: float = Field(gt=0)
     body_weight_measured_on: _OptDate
     gender: Gender | None = None
     _validate_date = field_validator("body_weight_measured_on")(_check_date)
     _validate_text = field_validator(*PROFILE_TEXT_FIELDS)(_nonblank_text)
-    _validate_list = field_validator(*PROFILE_LIST_FIELDS)(_unique_nonblank)
     def is_empty(self) -> bool:
         return all(getattr(self, name) is None for name in PROFILE_FIELDS)
 class ProfileRecord(BusinessModel):
     version: int
     content: ProfileContent
     updated_at: int
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_legacy_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("content"), dict):
+            return {**data, "content": _strip_legacy_profile_dict(data["content"])}
+        return data
 class ProfileResponse(BusinessModel):
     version: int | None
     content: ProfileContent | None
@@ -160,9 +171,21 @@ class ProfileSnapshot(_SnapshotMeta):
     profile_id: ProfileTargetId
     base_profile_version: _OptPosInt
     payload: ProfileContent
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_legacy_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("payload"), dict):
+            return {**data, "payload": _strip_legacy_profile_dict(data["payload"])}
+        return data
 class ProfileSaveRecord(_SaveRecordBase):
     profile_id: ProfileTargetId
     result: ProfileSaveResult
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_legacy_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("result"), dict) and isinstance(data["result"].get("content"), dict):
+            return {**data, "result": {**data["result"], "content": _strip_legacy_profile_dict(data["result"]["content"])}}
+        return data
 
 class WorkoutSet(BusinessModel):
     reps: _OptPosInt

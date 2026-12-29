@@ -54,10 +54,8 @@ EVIDENCE = temporary_root("structured-confirmation")
 SYSTEM = SystemMessage(role="system", content="系统提示词", tools_added=[], timestamp=100)
 USAGE = Usage(input=1, output=1, cache_read=0, cache_write=0, total_tokens=2)
 PROFILE = {
-    "goal": "增肌", "experience": "新手", "environment": "健身房", "availability": "每周四次",
-    "health_notes": None, "movement_restrictions": None,
+    "goal": "增肌", "experience": "新手",
     "height_cm": 175.0, "body_weight_kg": 70.0, "body_weight_measured_on": None,
-    "unavailable_equipment": [], "forbidden_exercise_ids": [],
     "gender": None,
 }
 PLAN = {

@@ -26,7 +26,7 @@ function exerciseParameters(ex: PlanExerciseWire, equipment: Readonly<Record<str
 export function PlanBoard({ content, equipment }: { content: PlanContentWire; equipment: Readonly<Record<string, string>> }) {
   return (
     <div className="flex min-w-0 flex-col gap-3 whitespace-normal wrap-anywhere">
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
         {content.days.map((day, index) => (
           <Card key={index} className="min-w-0">
             <CardHeader className="flex-row items-start justify-between gap-2 p-3">

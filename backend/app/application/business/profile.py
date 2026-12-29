@@ -100,14 +100,4 @@ class ProfileService:
         self._life.require_role(entries, entry_id, role, label)
 
     def _validate_profile(self, payload: object) -> bm.ProfileContent:
-        content = validate_content(bm.ProfileContent, payload.model_dump() if isinstance(payload, bm.ProfileContent) else payload)
-        failures = [
-            bm.BusinessFieldError(path=f"/payload/unavailable_equipment/{i}", message="器械标识必须存在于动作目录中。")
-            for i, item in enumerate(content.unavailable_equipment or ()) if item not in self._catalog.equipment
-        ] + [
-            bm.BusinessFieldError(path=f"/payload/forbidden_exercise_ids/{i}", message="动作 ID 必须存在于动作目录中。")
-            for i, item in enumerate(content.forbidden_exercise_ids or ()) if item not in self._catalog.exercise_ids
-        ]
-        if failures:
-            raise be.InvalidBusinessPayload(failures)
-        return content
+        return validate_content(bm.ProfileContent, payload.model_dump() if isinstance(payload, bm.ProfileContent) else payload)

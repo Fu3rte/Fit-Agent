@@ -86,6 +86,7 @@ assert.equal(markup.split(text).length - 1, 1, "休息日说明只展示一次")
 assert.ok(markup.includes(notes), "正文保持原文");
 assert.ok(markup.includes("Day 1 · 全身") && markup.includes("Day 2"));
 assert.ok(!markup.includes("<ul") && !markup.includes("button"), "空动作容器省略且卡片零交互");
-assert.ok(markup.includes("grid-cols-1") && markup.includes("lg:grid-cols-3"));
+assert.match(markup, /grid-cols-\[repeat\(auto-fit,minmax\(min\(100%,17rem\),1fr\)\)\]/, "计划日卡片网格按容器空间自适应列数");
+assert.doesNotMatch(markup, /\b(?:sm|md|lg|xl):grid-cols-/, "计划日卡片网格不绑定视口断点");
 assert.throws(() => renderToStaticMarkup(createElement(PlanBoard, { content: plan(exercise(dumbbell)), equipment: {} })), /目录缺少/);
 console.log("PASS: 计划看板空值、组合参数、小数、零值、自重负荷、目录外动作、休息说明、原始正文与零交互");

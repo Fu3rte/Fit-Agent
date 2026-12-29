@@ -8,7 +8,7 @@ import { describeWorkoutContent } from "./workoutBrowse";
 const ListSkeleton = () => (
   <ul className="flex flex-col gap-2" aria-hidden>
     {[0, 1, 2, 3, 4].map((row) => (
-      <li key={row} className="animate-pulse rounded-lg border border-border bg-card p-4">
+      <li key={row} className="animate-pulse rounded-lg border border-border bg-card p-4 motion-reduce:animate-none">
         <span className="block h-5 w-28 rounded bg-muted" />
         <span className="mt-2 block h-3 w-36 rounded bg-muted" />
         <span className="mt-3 flex gap-1.5">
@@ -31,7 +31,7 @@ export default function WorkoutRecordList({ list, error, fetching, selectedId, c
   return (
     <section aria-label="训练记录列表" aria-busy={fetching} className={cn("flex min-h-0 flex-col", className)}>
       {list !== undefined && <p className="shrink-0 px-5 pt-1 pb-3 text-xs tabular-nums text-muted-foreground">{`共 ${list.total} 条`}</p>}
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
         {list === undefined ? (
           error !== null ? <p role="alert" className="px-2 text-sm text-destructive">{error}</p> : <ListSkeleton />
         ) : list.items.length === 0 ? (

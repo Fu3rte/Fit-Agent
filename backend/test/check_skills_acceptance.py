@@ -76,10 +76,7 @@ PROMPTS = {"c1": PROMPT_C1, "c2": PROMPT_C2, "c3": PROMPT_C3, "d1": PROMPT_D1, "
 
 SEEDED_PROFILE = {
     "goal": "增肌与一般力量提升", "experience": "力量训练新手，系统训练约三个月",
-    "environment": "普通商业健身房", "availability": "每周三次，每次约四十五分钟",
-    "health_notes": "无伤病或不适", "movement_restrictions": None,
     "height_cm": 175.0, "body_weight_kg": 70.0, "body_weight_measured_on": None,
-    "unavailable_equipment": [], "forbidden_exercise_ids": [],
 }
 
 

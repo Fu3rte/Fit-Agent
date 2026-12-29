@@ -54,6 +54,10 @@ export type ProfileContentWire = ApiSchema["ProfileContent"];
 export type ProfileResponseWire = ApiSchema["ProfileResponse"];
 export type ProfileSaveResultWire = ApiSchema["ProfileSaveResult"];
 
+export type MemoryWikiEntryWire = ApiSchema["MemoryWikiEntry"];
+export type MemoryKindWire = MemoryWikiEntryWire["kind"];
+export type MemoryPreviewResponseWire = ApiSchema["MemoryPreviewResponse"];
+
 export type WorkoutSetWire = ApiSchema["WorkoutSet"];
 export type WorkoutExerciseWire = ApiSchema["WorkoutExercise"];
 export type WorkoutContentWire = ApiSchema["WorkoutContent"];

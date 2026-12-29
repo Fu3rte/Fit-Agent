@@ -13,10 +13,17 @@ from app.domain.business.errors import CommitVetoed
 
 T = TypeVar("T")
 CommitVeto = Callable[[], bool]
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 _MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 _MIGRATIONS: dict[int, Path] = {int(p.name.split("_", 1)[0]): p for p in sorted(_MIGRATIONS_DIR.glob("*.sql"))}
 _FOREIGN_KEY_REBUILDS = frozenset({10, 11, 14})
+_FTS5_SHADOW_SUFFIXES = ("_data", "_idx", "_content", "_docsize", "_config")
+
+def _is_fts5_virtual_sql(sql: str | None) -> bool:
+    if not sql:
+        return False
+    normalized = " ".join(sql.casefold().split()).replace(" (", "(")
+    return normalized.startswith("create virtual table ") and " using fts5(" in normalized
 
 def _extract_foreign_keys(rows: list[tuple]) -> set[tuple[str, frozenset[tuple[str, str]]]]:
     grouped: dict[tuple[str, int], set[tuple[str, str]]] = {}
@@ -39,7 +46,16 @@ def _build_reference_schema():
                 if rebuild:
                     ref.execute("PRAGMA legacy_alter_table = OFF")
                     ref.execute("PRAGMA foreign_keys = ON")
-        tables = [r[0] for r in ref.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+        table_rows = ref.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+        tables = [r[0] for r in table_rows]
+        fts5_tables = frozenset(name for name, sql in table_rows if _is_fts5_virtual_sql(sql))
+        fts5_shadows = frozenset(
+            f"{name}{suffix}"
+            for name in fts5_tables
+            for suffix in _FTS5_SHADOW_SUFFIXES
+        ) & frozenset(tables)
         table_cols, nullable, fks = {}, set(), {}
         for t in tables:
             info = ref.execute(f"PRAGMA table_info({t})").fetchall()
@@ -48,11 +64,11 @@ def _build_reference_schema():
             fks[t] = _extract_foreign_keys(ref.execute(f"PRAGMA foreign_key_list({t})").fetchall())
         indexes = frozenset(r[0] for r in ref.execute("SELECT name FROM sqlite_master WHERE type='index'"))
         triggers = frozenset(r[0] for r in ref.execute("SELECT name FROM sqlite_master WHERE type='trigger'"))
-        return table_cols, frozenset(nullable), fks, indexes, triggers
+        return table_cols, frozenset(nullable), fks, indexes, triggers, fts5_tables, fts5_shadows
     finally:
         ref.close()
 
-_TABLE_COLUMNS, _NULLABLE_COLUMNS, _FOREIGN_KEYS, _INDEXES, _TRIGGERS = _build_reference_schema()
+_TABLE_COLUMNS, _NULLABLE_COLUMNS, _FOREIGN_KEYS, _INDEXES, _TRIGGERS, _FTS5_VIRTUAL_TABLES, _FTS5_SHADOW_TABLES = _build_reference_schema()
 
 def default_database_path() -> Path:
     return Path(__file__).resolve().parents[4] / "data" / "fit-agent.db"
@@ -226,8 +242,15 @@ async def _verify_schema(connection: aiosqlite.Connection) -> None:
     if tables != sorted(_TABLE_COLUMNS):
         raise RuntimeError(f"版本 {SCHEMA_VERSION} 的表集合不兼容：{tables}")
     for table, columns in _TABLE_COLUMNS.items():
-        strict_row = await _fetch(connection, "SELECT strict FROM pragma_table_list WHERE name = ?", (table,), one=True)
-        if strict_row is None or strict_row[0] != 1:
+        table_meta = await _fetch(connection, "SELECT type, strict FROM pragma_table_list WHERE name = ?", (table,), one=True)
+        if table in _FTS5_VIRTUAL_TABLES:
+            sql_row = await _fetch(connection, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,), one=True)
+            if table_meta is None or table_meta[0] != "virtual" or sql_row is None or not _is_fts5_virtual_sql(sql_row[0]):
+                raise RuntimeError(f"表 {table} 不是预期的 FTS5 虚表")
+        elif table in _FTS5_SHADOW_TABLES:
+            if table_meta is None or table_meta[0] != "shadow":
+                raise RuntimeError(f"表 {table} 不是预期的 FTS5 影子表")
+        elif table_meta is None or table_meta[1] != 1:
             raise RuntimeError(f"表 {table} 不是 STRICT 表")
         info = await _fetch(connection, f"PRAGMA table_info({table})")
         if {r[1] for r in info} != columns:

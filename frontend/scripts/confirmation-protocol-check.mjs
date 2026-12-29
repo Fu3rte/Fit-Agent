@@ -8,7 +8,7 @@ const [business, api, { ReActHttpError }] = await loadSrc([
 const [sessionId, requestEntry, sourceEntry, displayEntry, confirmationEntry, otherConfirmationEntry, operationId, profileProposal, planProposal, workoutProposal] =
   [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(u);
 
-const profileContent = makeProfile({ experience: "训练一年", environment: "健身房", availability: "每周三次", unavailable_equipment: [] });
+const profileContent = makeProfile({ experience: "训练一年" });
 const profileResult = { proposal_id: profileProposal, profile_id: 1, version: 3, content: profileContent, saved_at: 1_700_000_000_000 };
 const planContent = { repeat: null, days: [{ kind: "training", focus: "推", exercises: [makeExercise()], notes: null }], notes: null, suggested_fields: [] };
 const planResult = { proposal_id: planProposal, id: u(11), content: planContent, created_at: 1_700_000_000_000, saved_at: 1_700_000_000_000 };

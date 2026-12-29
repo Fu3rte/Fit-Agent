@@ -37,7 +37,7 @@ export const ContextWindowBadge = ({
   conversationTokens,
   contextWindow,
   usage,
-  ariaLabel = "Context Window",
+  ariaLabel = "上下文窗口",
   className,
 }: ContextWindowBadgeProps) => {
   const safeInstructions = nonNegativeFinite(instructionsAndToolsTokens);
@@ -99,14 +99,14 @@ export const ContextWindowBadge = ({
           </svg>
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="end" sideOffset={8} className="w-80 rounded-xl p-4">
+      <PopoverContent side="top" align="end" sideOffset={8} className="w-[min(20rem,calc(100vw-2rem))] rounded-xl p-4">
         <div className="space-y-3">
-          <div className="text-sm font-medium text-muted-foreground">Context Window</div>
+          <div className="text-sm font-medium text-muted-foreground">上下文窗口</div>
 
           <div className="flex items-baseline justify-between gap-3 tabular-nums">
-            <span className="text-sm font-semibold text-foreground">{displayPercent}% used</span>
+            <span className="text-sm font-semibold text-foreground">已使用 {displayPercent}%</span>
             <span className="text-sm text-muted-foreground">
-              {formatCompactTokens(usedTokens)} of {formatCompactTokens(safeWindow)} tokens
+              已用 {formatCompactTokens(usedTokens)} / 共 {formatCompactTokens(safeWindow)} Token
             </span>
           </div>
 
@@ -129,7 +129,7 @@ export const ContextWindowBadge = ({
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-foreground">
                 <span aria-hidden className="size-2 shrink-0 rounded-full bg-foreground" />
-                <span>Instructions and tools</span>
+                <span>指令与工具</span>
               </div>
               <span className="text-muted-foreground">{formatCompactTokens(safeInstructions)}</span>
             </div>
@@ -137,7 +137,7 @@ export const ContextWindowBadge = ({
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-foreground">
                 <span aria-hidden className="size-2 shrink-0 rounded-full bg-muted-foreground" />
-                <span>Conversation</span>
+                <span>对话</span>
               </div>
               <span className="text-muted-foreground">{formatCompactTokens(safeConversation)}</span>
             </div>
@@ -148,7 +148,7 @@ export const ContextWindowBadge = ({
                   aria-hidden
                   className="size-2 shrink-0 rounded-full border border-muted-foreground/60 bg-transparent"
                 />
-                <span>Free</span>
+                <span>剩余</span>
               </div>
               <span className="text-muted-foreground">{formatCompactTokens(freeTokens)}</span>
             </div>
@@ -156,30 +156,30 @@ export const ContextWindowBadge = ({
 
           {usage && (
             <div className="space-y-2 border-t border-border/80 pt-3">
-              <div className="text-sm font-medium text-muted-foreground">Token Usage</div>
+              <div className="text-sm font-medium text-muted-foreground">Token 用量</div>
               <div className="space-y-1.5 text-sm tabular-nums">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Input</span>
+                  <span className="text-muted-foreground">输入</span>
                   <span className="text-foreground">{formatCompactTokens(usage.input)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Output</span>
+                  <span className="text-muted-foreground">输出</span>
                   <span className="text-foreground">{formatCompactTokens(usage.output)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Cache read</span>
+                  <span className="text-muted-foreground">缓存读取</span>
                   <span className="text-foreground">{formatCompactTokens(usage.cache_read)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Cache write</span>
+                  <span className="text-muted-foreground">缓存写入</span>
                   <span className="text-foreground">{formatCompactTokens(usage.cache_write)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-foreground font-medium">Total token</span>
+                  <span className="text-foreground font-medium">总 Token</span>
                   <span className="text-foreground font-medium">{formatCompactTokens(usage.total_tokens)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Compaction calls</span>
+                  <span className="text-muted-foreground">压缩次数</span>
                   <span className="text-foreground">{Math.round(nonNegativeFinite(usage.compaction_call_count))}</span>
                 </div>
               </div>

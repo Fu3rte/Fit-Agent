@@ -16,6 +16,9 @@ from app.application.business.coordination import ReplacementCoordinator
 from app.application.business.retrieval_runtime import ActionRetrievalRuntime
 from app.application.business.service import BusinessService
 from app.application.health.service import SleepSyncService
+from app.application.memory.dreamer import DreamService
+from app.application.memory.scheduler import DreamScheduler
+from app.application.memory.store import MemoryStore
 from app.application.session.coordination import (
     COMPACTION_FAILED_MESSAGE as COMPACTION_FAILED_MESSAGE,
 )
@@ -73,6 +76,7 @@ from app.interfaces.http_api.routes import (
     agent,
     business,
     health,
+    memory,
     observability,
     provider,
     sessions,
@@ -105,6 +109,13 @@ async def lifespan(app: FastAPI):
     database = await open_database()
     service = SessionService(SqliteSessionRepository(database))
     await service.runs.recover_interrupted()
+    memory_store = MemoryStore(database)
+    service.attach_memory(memory_store)
+    await memory_store.recover_interrupted_dreams()
+    for existing_session in await service.queries.list_sessions():
+        await memory_store.sync_session_entries(existing_session.id)
+    dream_service = DreamService(memory_store, service.queries)
+    dream_scheduler = DreamScheduler(memory_store, dream_service, service.queries)
     business_repo = SqliteBusinessRepository(database)
     catalog, replacements, retrieval = Catalog.load(), ReplacementCoordinator(), ActionRetrievalRuntime()
     health_service = SleepSyncService()
@@ -128,14 +139,17 @@ async def lifespan(app: FastAPI):
         "health": health_service, "steering": SteeringCoordinator(service, service.operations, service.runs),
         "business": business_svc, "business_repository": business_repo, "confirmations": confirmations,
         "database": database, "replacements": replacements, "retrieval": retrieval, "loop": loop, "executor": executor,
+        "memory": memory_store, "dream_service": dream_service, "dream_scheduler": dream_scheduler,
     }.items():
         setattr(app.state, k, v)
     coordination.clear()
     accepting_runs.set()
+    dream_scheduler.start()
     try:
         yield
     finally:
         accepting_runs.clear()
+        await dream_scheduler.aclose()
         with runs_lock:
             states = list(runs.values())
         for st in states:
@@ -169,5 +183,5 @@ for exc_cls, handler in (
 ):
     app.add_exception_handler(exc_cls, handler)
 app.add_middleware(AttachmentBodyLimit)
-for mod in (provider, sessions, business, agent, client_attempts, health, observability):
+for mod in (provider, sessions, business, agent, client_attempts, health, memory, observability):
     app.include_router(mod.router, dependencies=[Depends(check_boundary)])

@@ -158,6 +158,7 @@ async def coordinate(
     queries: SessionQueries, entries: SessionEntries, runs_svc: SessionRuns,
     business: BusinessService, coordinator: SteeringCoordinator, executor: ThreadPoolExecutor,
     loop, trace: RunTrace, store, cloud_trace, *, create_events: Callable[..., RunEvents],
+    memory=None, dream_scheduler=None,
 ) -> None:
     failure: BaseException | None = None
     stop_reason: str | None = None
@@ -176,6 +177,7 @@ async def coordinate(
                 concurrent_future = executor.submit(
                     execute, run, session_id, proj.context.messages, tools, state, queries, entries, business, loop, model, secrets, root,
                     create_events=lambda guard, parents: create_events(state.publish, guard, parents, root.record_first_text),
+                    memory=memory,
                 )
                 future = asyncio.wrap_future(concurrent_future)
             except BaseException as error:
@@ -232,3 +234,5 @@ async def coordinate(
         return
     publish_terminal(state, outcome.run, stop_reason)
     retire(state)
+    if dream_scheduler is not None:
+        dream_scheduler.notify_run_finished(session_id)

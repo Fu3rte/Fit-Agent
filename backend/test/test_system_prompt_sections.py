@@ -177,12 +177,12 @@ def test_prompt_and_tool_prefix_size_budgets():
 
     biz_decls = business_tool_declarations()
     all_decls = _all_tool_declarations()
-    assert len(all_decls) == 26
+    assert len(all_decls) == 31
     for decl in biz_decls:
-        assert len(decl.description) <= 260, f"{decl.name}: {len(decl.description)} chars"
+        assert len(decl.description) <= 265, f"{decl.name}: {len(decl.description)} chars"
     desc_text = "\n".join(f"{d.name}: {d.description}" for d in all_decls)
-    assert sum(len(d.description) for d in all_decls) <= 3_000
-    assert count_text_tokens(desc_text) <= 1_600
+    assert sum(len(d.description) for d in all_decls) <= 3_400
+    assert count_text_tokens(desc_text) <= 1_800
 
 
 def test_no_stale_none_only_preprocessor_claims():

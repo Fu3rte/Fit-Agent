@@ -275,15 +275,16 @@ export default function SleepCard() {
         <Button
           variant="outline"
           size="sm"
+          className="shrink-0"
           disabled={refreshMut.isPending}
           onClick={() => refreshMut.mutate()}
         >
-          <RefreshCw className={refreshMut.isPending ? "animate-spin" : undefined} aria-hidden />
+          <RefreshCw className={refreshMut.isPending ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden />
           {refreshMut.isPending ? "同步中…" : "刷新"}
         </Button>
       </CardHeader>
 
-      <CardContent className="space-y-5">
+      <CardContent className="@container space-y-5">
         {sleep.isLoading ? (
           <p className="text-sm text-muted-foreground">加载中…</p>
         ) : sleep.isError ? (
@@ -300,14 +301,14 @@ export default function SleepCard() {
           <p className="text-sm text-muted-foreground">暂无睡眠记录</p>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
+            <div className="grid grid-cols-2 gap-3 @3xl:grid-cols-4">
+              <div className="min-w-0 rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
                 <div className="text-xs font-medium text-muted-foreground">平均睡眠</div>
                 <div className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">
                   {formatSleepMinutes(summary.avg_asleep_minutes)}
                 </div>
               </div>
-              <div className="rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
+              <div className="min-w-0 rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
                 <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                   <span>最近睡眠</span>
                   {latest && <span className="tabular-nums">{latest.date.slice(5)}</span>}
@@ -316,7 +317,7 @@ export default function SleepCard() {
                   {formatSleepMinutes(latest?.total_asleep_minutes ?? null)}
                 </div>
               </div>
-              <div className="rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
+              <div className="min-w-0 rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
                 <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                   <span>睡眠效率</span>
                   {lowAvgEfficiency && (
@@ -333,7 +334,7 @@ export default function SleepCard() {
                   {formatSleepEfficiency(summary.avg_sleep_efficiency)}
                 </div>
               </div>
-              <div className="rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
+              <div className="min-w-0 rounded-xl border border-border bg-secondary/50 px-4 py-3.5">
                 {summary.avg_sleep_score != null ? (
                   <>
                     <div className="text-xs font-medium text-muted-foreground">平均评分</div>
@@ -371,9 +372,7 @@ export default function SleepCard() {
                 </div>
               </div>
 
-              <div
-                className="h-[260px] w-full [&_.recharts-surface]:outline-none [&_.recharts-surface_g]:outline-none"
-              >
+              <div className="h-[260px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={chartData}

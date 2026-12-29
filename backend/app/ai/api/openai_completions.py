@@ -78,7 +78,7 @@ def to_openai_request(messages: list[M.Message], model: T.ModelSpec, options: T.
         tools.append({"type": "function", "function": fn})
     if tools:
         req["tools"] = tools
-    req.update({k: v for k in ("max_tokens", "temperature") if (v := options.get(k)) is not None})
+    req.update({k: v for k in ("max_tokens", "temperature", "reasoning_effort") if (v := options.get(k)) is not None})
     return req
 
 def from_openai_usage(raw: dict) -> M.Usage:

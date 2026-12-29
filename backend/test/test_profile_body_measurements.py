@@ -9,12 +9,17 @@ from app.domain.business.errors import (
     ProfileRequired,
     ProfileVersionConflict,
 )
-from app.domain.business.models import PlanSnapshot, ProfileContent, ProfileRecord
+from app.domain.business.models import (
+    LEGACY_PROFILE_KEYS,
+    PlanSnapshot,
+    ProfileContent,
+    ProfileRecord,
+    ProfileSaveRecord,
+    ProfileSnapshot,
+)
 
 PROFILE = {
-    "goal": None, "experience": None, "environment": None, "availability": None,
-    "health_notes": None, "movement_restrictions": None,
-    "unavailable_equipment": None, "forbidden_exercise_ids": None,
+    "goal": None, "experience": None,
     "height_cm": 175.5, "body_weight_kg": 70.25, "body_weight_measured_on": "2024-02-29",
     "gender": None,
 }
@@ -71,3 +76,51 @@ def test_adjustment_snapshot_requires_saved_profile_version():
         with pytest.raises(ValidationError):
             PlanSnapshot.model_validate({**snapshot, "preparation_kind": kind})
     assert PlanSnapshot.model_validate({**snapshot, "preparation_kind": "import"}).base_profile_version is None
+
+
+def test_profile_rejects_removed_keys_on_write_and_strips_on_legacy_read():
+    legacy = {
+        **PROFILE,
+        "environment": "健身房",
+        "availability": "每周四次",
+        "health_notes": "无伤病",
+        "movement_restrictions": "无",
+        "unavailable_equipment": ["barbell"],
+        "forbidden_exercise_ids": ["0001"],
+    }
+    assert set(legacy) - set(PROFILE) == LEGACY_PROFILE_KEYS
+    for key in LEGACY_PROFILE_KEYS:
+        with pytest.raises(ValidationError):
+            ProfileContent.model_validate({**PROFILE, key: legacy[key]})
+    record = ProfileRecord.model_validate({"version": 2, "content": legacy, "updated_at": 100})
+    assert record.content.model_dump() == PROFILE
+    with pytest.raises(ValidationError):
+        ProfileRecord.model_validate({"version": 2, "content": {**legacy, "unknown_key": 1}, "updated_at": 100})
+    snap = ProfileSnapshot.model_validate({
+        "proposal_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "00000000-0000-4000-8000-000000000002",
+        "request_entry_id": "00000000-0000-4000-8000-000000000003",
+        "source_entry_id": "00000000-0000-4000-8000-000000000004",
+        "profile_id": 1,
+        "base_profile_version": None,
+        "payload": legacy,
+        "status": "pending",
+        "created_at": 100,
+    })
+    assert snap.payload.model_dump() == PROFILE
+    save_rec = ProfileSaveRecord.model_validate({
+        "proposal_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "00000000-0000-4000-8000-000000000002",
+        "profile_id": 1,
+        "display_entry_id": "00000000-0000-4000-8000-000000000005",
+        "confirmation_entry_id": "00000000-0000-4000-8000-000000000006",
+        "saved_at": 100,
+        "result": {
+            "proposal_id": "00000000-0000-4000-8000-000000000001",
+            "profile_id": 1,
+            "version": 2,
+            "content": legacy,
+            "saved_at": 100,
+        },
+    })
+    assert save_rec.result.content.model_dump() == PROFILE

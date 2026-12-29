@@ -8,7 +8,7 @@ const MessageScroller = ({ className, ...props }: React.ComponentProps<typeof Me
 );
 const MessageScrollerViewport = ({ className, ...props }: React.ComponentProps<typeof MessageScrollerPrimitive.Viewport>) => (
   <MessageScrollerPrimitive.Viewport data-slot="message-scroller-viewport" className={cn(
-    "size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain outline-none scrollbar-thin scrollbar-gutter-stable focus-visible:outline-none data-autoscrolling:scrollbar-thumb-transparent data-autoscrolling:scrollbar-track-transparent data-pending-scroll:invisible",
+    "size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain outline-none scrollbar-thin scrollbar-gutter-stable focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 data-autoscrolling:scrollbar-thumb-transparent data-autoscrolling:scrollbar-track-transparent data-pending-scroll:invisible",
     className,
   )} {...props} />
 );

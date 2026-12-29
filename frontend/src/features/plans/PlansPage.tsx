@@ -21,7 +21,7 @@ export default function PlansPage() {
   const openedRecord = versions.data?.find((r) => r.id === openedPlanId) ?? opened.data;
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="h-full overflow-y-auto overscroll-contain">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-6 py-10">
         <Card>
           <CardHeader><CardTitle>当前计划</CardTitle></CardHeader>
@@ -40,8 +40,8 @@ export default function PlansPage() {
             {versions.data !== undefined && versions.data.length > 0 && (
               <div className="divide-y divide-border rounded-md border bg-card">
                 {versions.data.map((record) => (
-                  <div key={record.id} className="flex items-center justify-between gap-4 p-3.5">
-                    <div className="flex items-center gap-2.5">
+                  <div key={record.id} className="flex flex-wrap items-center justify-between gap-2 p-3.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <span className="font-mono text-xs text-foreground tabular-nums">{formatTimestamp(record.created_at)}</span>
                       {record.is_current && <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-medium">当前</Badge>}
                     </div>
@@ -66,7 +66,7 @@ export default function PlansPage() {
               <SheetDescription className="font-mono text-xs tabular-nums text-muted-foreground">{`生成于 ${formatTimestamp(openedRecord.created_at)}`}</SheetDescription>
             )}
           </SheetHeader>
-          <div className="flex-1 space-y-6 overflow-y-auto p-6" aria-busy={opened.isFetching}>
+          <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain p-6" aria-busy={opened.isFetching}>
             {opened.isError && <p role="alert" className="text-sm text-destructive">{opened.error.message}</p>}
             {opened.data !== undefined && <PlanFields content={opened.data.content} />}
           </div>

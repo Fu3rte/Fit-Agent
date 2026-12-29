@@ -13,9 +13,9 @@ const SIDE_CLASSES: Record<"top" | "right" | "bottom" | "left", string> = {
 
 const SheetContent = ({ className, children, side = "right", ...props }: React.ComponentProps<typeof DialogPrimitive.Content> & { side?: "top" | "right" | "bottom" | "left" }) => (
   <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-sheet-fade-in data-[state=closed]:animate-sheet-fade-out" />
+    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-sheet-fade-in data-[state=closed]:animate-sheet-fade-out motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none" />
     <DialogPrimitive.Content className={cn(
-      "fixed z-50 flex flex-col gap-4 bg-background text-sm text-foreground shadow-lg data-[state=open]:animate-sheet-in-right data-[state=closed]:animate-sheet-out-right",
+      "fixed z-50 flex flex-col gap-4 bg-background text-sm text-foreground shadow-lg data-[state=open]:animate-sheet-in-right data-[state=closed]:animate-sheet-out-right motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none",
       SIDE_CLASSES[side], className,
     )} {...props}>{children}</DialogPrimitive.Content>
   </DialogPrimitive.Portal>

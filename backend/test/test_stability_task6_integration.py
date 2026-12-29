@@ -30,13 +30,7 @@ from test.test_stability_task3 import (
 PROFILE = {
     "goal": "增肌",
     "experience": "新手",
-    "environment": "健身房",
-    "availability": "每周四次",
-    "health_notes": None,
-    "movement_restrictions": None,
     "height_cm": 175.0, "body_weight_kg": 70.0, "body_weight_measured_on": None,
-    "unavailable_equipment": [],
-    "forbidden_exercise_ids": [],
 }
 
 CONFIRM_TABLES = (
@@ -317,7 +311,7 @@ def test_credential_in_confirmation_payload_rejected_and_never_persisted() -> No
         _,
         _,
     ):
-        stage_tool(model, {**PROFILE, "health_notes": f"伤病备注 {api_key}"})
+        stage_tool(model, {**PROFILE, "experience": f"训练经验 {api_key}"})
         session_id = str(uuid4())
         create_session(http, session_id)
         status, events, _ = stream_post(

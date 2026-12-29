@@ -64,9 +64,9 @@ export default function ChatComposer({ busy, ready, error, unknownKeys, onSend, 
     <div className="shrink-0 bg-background">
       <div
         className={cn(
-          "w-full transition-[padding-right]",
+          "w-full transition-[padding-right] motion-reduce:transition-none",
           overviewOpen
-            ? "pr-[288px] duration-[240ms] ease-out xl:pr-[316px]"
+            ? "pr-(--overview-inset) duration-[240ms] ease-out"
             : "pr-0 duration-[460ms] ease-in-out",
         )}
       >
@@ -79,11 +79,11 @@ export default function ChatComposer({ busy, ready, error, unknownKeys, onSend, 
             const dropped = Array.from(e.dataTransfer.files);
             if (dropped.length > 0) { e.preventDefault(); files.pick(dropped); }
           }}
-          className="relative rounded-2xl border border-input bg-background p-2 shadow-sm"
+          className="relative rounded-2xl border border-input bg-background p-2 shadow-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring"
         >
           {showExpand && (
             <button type="button" aria-label={expanded ? "收起输入框" : "展开输入框"} onClick={() => setExpanded((v) => !v)}
-              className="absolute top-2 right-2 z-10 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
+              className="absolute top-2 right-2 z-10 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
               {expanded ? <Minimize2 aria-hidden className="size-4" /> : <Maximize2 aria-hidden className="size-4" />}
             </button>
           )}

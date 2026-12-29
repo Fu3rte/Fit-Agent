@@ -28,8 +28,10 @@ from app.domain.session.repository import SessionRepository
 
 
 class SessionRuns:
-    def __init__(self, repository: SessionRepository, queries: SessionQueries) -> None:
-        self._repository, self._queries = repository, queries
+    def __init__(self, repository: SessionRepository, queries: SessionQueries, memory=None) -> None:
+        self._repository, self._queries, self._memory = repository, queries, memory
+    def attach_memory(self, memory) -> None:
+        self._memory = memory
     async def fail_on_credential_hit(self, session_id: str, run_id: str) -> SessionRun:
         async with self._repository.transaction():
             run = await self._queries.require_run(session_id, run_id)
@@ -66,6 +68,10 @@ class SessionRuns:
             await self._repository.bind_entry_attachments(session_id, entry.id, [i.attachment_id for i in s.attachments])
             await self._repository.update_run(run.model_copy(update={"last_entry_id": entry.id}))
             await set_leaf(self._repository, session, entry.id, now)
+            if self._memory is not None:
+                msg = entry.messages[0]
+                text = msg.content if isinstance(msg.content, str) else "".join(b.text for b in msg.content if getattr(b, "type", None) == "text" and isinstance(getattr(b, "text", None), str))
+                await self._memory.index_session_entry(session_id, entry.id, "user", text, now, is_active_branch=True)
             s = s.model_copy(update={"status": "consumed", "entry_id": entry.id, "updated_at": now})
             await self._repository.update_steering(s)
             return SteeringConsumption(created=True, steering=s, entry=entry)

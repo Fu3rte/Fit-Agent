@@ -72,8 +72,9 @@ def _is_home_or_outdoor(environment: str | None) -> bool:
 
 def evaluate_search_conditions(arguments: CatalogSearchArguments, profile: ProfileContent | RetrievalProfile | None, catalog: Catalog, mappings: dict) -> EvaluatedConditions:
     filtered = {f: _resolve_field(f, raw, catalog, mappings) for f in EXACT_FIELDS if (raw := getattr(arguments, f)) is not None}
-    saved_unavail = set(profile.unavailable_equipment or []) if profile else set()
-    saved_forbid = list(profile.forbidden_exercise_ids or []) if profile else []
+    rp = profile if isinstance(profile, RetrievalProfile) else None
+    saved_unavail = set(rp.unavailable_equipment or []) if rp else set()
+    saved_forbid = list(rp.forbidden_exercise_ids or []) if rp else []
     declared = _resolve_equipment_terms(arguments.available_equipment, catalog, mappings, "available_equipment") if arguments.available_equipment is not None else set()
     temp_unavail = _resolve_equipment_terms(arguments.unavailable_equipment, catalog, mappings, "unavailable_equipment") if arguments.unavailable_equipment is not None else set()
     temp_excl_equip = _resolve_equipment_terms(arguments.excluded_equipment, catalog, mappings, "excluded_equipment") if arguments.excluded_equipment is not None else set()
@@ -87,7 +88,7 @@ def evaluate_search_conditions(arguments: CatalogSearchArguments, profile: Profi
             *([f"本次排除{len(excluded)}个动作"] if excluded else []),
         ]
     else:
-        env = arguments.task_environment if arguments.task_environment is not None else (profile.environment if profile else None)
+        env = arguments.task_environment if arguments.task_environment is not None else (rp.environment if rp else None)
         unavail = saved_unavail | temp_unavail
         removed = unavail | temp_excl_equip
         _req(not (declared & removed), "available_equipment: 本次可用器械与已保存或临时不可用限制冲突。", be.EquipmentRestrictionConflict)

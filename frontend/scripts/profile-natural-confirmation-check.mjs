@@ -6,7 +6,7 @@ const [{ applyReActEvent }, { historyToRounds, mergeHistoryRounds }, { parseProf
 
 const [runId, sessionId, userEntry, assistantId, prepareNode, proposalId] = [1, 2, 3, 4, 5, 6].map(u);
 const prepareCall = "tc-prepare";
-const payload = makeProfile({ environment: "家庭", availability: "每周三晚", forbidden_exercise_ids: [], height_cm: 175.5, body_weight_kg: 70.25 });
+const payload = makeProfile({ experience: "训练一年", height_cm: 175.5, body_weight_kg: 70.25 });
 
 assert.deepEqual(parseProfileContent(payload), payload);
 assert.deepEqual(parseProfileResponse({ version: null, content: null }), { version: null, content: null });
@@ -81,15 +81,8 @@ const failedRound = applyReActEvent(preparedRound(), event("tool_result", {
 assert.equal(failedRound.entries.at(-1).profile, undefined, "失败结果不展示画像");
 assert.equal(failedRound.entries.at(-1).status, "failed", "失败结果按失败展示");
 
-for (const equipment of [null, [], ["barbell"], ["barbell", "dumbbell"]]) {
-  const variant = { ...payload, unavailable_equipment: equipment };
-  const variantArgs = { profile_id: 1, base_profile_version: 2, payload: variant };
-  const variantContent = JSON.stringify({ proposal_id: proposalId, profile_id: 1, base_profile_version: 2, payload: variant });
-  const liveVariant = applyReActEvent(roundWithTool(prepareCall, "prepare_profile_update", variantArgs), event("tool_result", {
-    tool_call_id: prepareCall, content: variantContent, is_error: false, entry_id: prepareNode, parent_id: assistantId,
-  }));
-  assert.deepEqual(liveVariant.entries.at(-1).profile.payload.unavailable_equipment, equipment, `实时结果保留不可用器械 ${JSON.stringify(equipment)}`);
-  assert.deepEqual(historyToRounds(buildHistory(variantArgs, variantContent))[0].entries.at(-1).profile.payload.unavailable_equipment, equipment, `历史恢复保留不可用器械 ${JSON.stringify(equipment)}`);
+for (const removed of ["environment", "availability", "health_notes", "movement_restrictions", "unavailable_equipment", "forbidden_exercise_ids"]) {
+  assert.throws(() => parseProfileContent({ ...payload, [removed]: null }), `${removed} 已移除须拒绝`);
 }
 
-console.log("PASS: 画像快照完整对象展示、实时与历史一致、不可用器械三种状态保留、失败与协议异常不形成展示");
+console.log("PASS: 画像六键快照完整对象展示、实时与历史一致、已移除字段拒绝、失败与协议异常不形成展示");
