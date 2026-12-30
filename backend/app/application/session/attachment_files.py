@@ -106,7 +106,7 @@ class AttachmentFiles:
                 decoded = decode_attachment_bytes(raw, item.file_name)
                 # Scan decoded content before format stripping so secrets in scripts/attrs are rejected.
                 self.check_credentials({"file_name": item.file_name, "text": decoded})
-                norm_text, norm_bytes = normalize_attachment(raw, item.file_name)
+                norm_text, norm_bytes = normalize_attachment(raw, item.file_name, decoded=decoded)
                 self.check_credentials({"file_name": item.file_name, "text": norm_text})
                 normalized_total += len(norm_bytes)
                 prepared.append(PreparedUpload(item.attachment_id, item.file_name, norm_bytes))

@@ -54,6 +54,7 @@ _META_CONTENT_CHARSET_RE = re.compile(
     re.IGNORECASE,
 )
 _INLINE_TAG_NAME_RE = re.compile(r"""^<\s*(/?)\s*([A-Za-z][A-Za-z0-9:-]*)\b[^>]*?(/?)\s*>$""", re.DOTALL)
+_RESIDUAL_TAG_LT_RE = re.compile(r"<(?=/?(?:[A-Za-z]|\Z))")
 _MD_HTML_ON = MarkdownIt("commonmark", {"html": True}).enable("table")
 _MD_HTML_OFF = MarkdownIt("commonmark", {"html": False}).enable("table")
 
@@ -380,6 +381,11 @@ def normalize_json(text: str) -> str:
     return json.dumps(parsed, ensure_ascii=False, indent=2, allow_nan=False)
 
 
+def _escape_residual_tag_lt(text: str) -> str:
+    # 防止剥离标签后拼接出 <script> 之类的残余标签
+    return _RESIDUAL_TAG_LT_RE.sub("&lt;", text)
+
+
 def _strip_inline_html(segment: str, children: list[Any]) -> str:
     if not any(c.type == "html_inline" for c in children):
         return segment
@@ -404,7 +410,7 @@ def _strip_inline_html(segment: str, children: list[Any]) -> str:
         if idx == -1:
             continue
         if not skip_stack:
-            out.append(segment[cursor:idx])
+            out.append(_escape_residual_tag_lt(segment[cursor:idx]))
         cursor = idx + len(raw_tag)
         match = _INLINE_TAG_NAME_RE.match(raw_tag)
         if match:
@@ -416,7 +422,7 @@ def _strip_inline_html(segment: str, children: list[Any]) -> str:
                 else:
                     skip_stack.append(name)
     if not skip_stack:
-        out.append(segment[cursor:])
+        out.append(_escape_residual_tag_lt(segment[cursor:]))
     return "".join(out)
 
 
@@ -433,7 +439,7 @@ def normalize_markdown(text: str) -> str:
                 continue
             start, end = token.map
             if token.type == "html_block":
-                cleaned = normalize_html("".join(lines[start:end]))
+                cleaned = _escape_residual_tag_lt(normalize_html("".join(lines[start:end])))
                 replacement = f"{cleaned}\n" if cleaned else ""
                 lines[start:end] = [replacement] if replacement else []
             elif token.type == "inline" and token.children and any(c.type == "html_inline" for c in token.children):
@@ -451,13 +457,14 @@ def normalize_markdown(text: str) -> str:
     return _normalize_text(text)
 
 
-def normalize_attachment(raw: bytes, file_name: str) -> tuple[str, bytes]:
+def normalize_attachment(raw: bytes, file_name: str, *, decoded: str | None = None) -> tuple[str, bytes]:
     ext = attachment_extension(file_name)
     if not raw:
         raise AttachmentError("attachment_format_invalid", "附件内容不得为空")
     if len(raw) > MAX_ATTACHMENT_BYTES:
         raise AttachmentError("attachment_size_exceeded", "附件原始字节超过 100000")
-    decoded = decode_attachment_bytes(raw, file_name)
+    if decoded is None:
+        decoded = decode_attachment_bytes(raw, file_name)
     if ext == ".html":
         normalized = normalize_html(decoded)
     elif ext == ".json":

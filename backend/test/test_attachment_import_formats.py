@@ -1,4 +1,5 @@
 import base64
+import itertools
 import json
 import sqlite3
 from pathlib import Path
@@ -12,6 +13,7 @@ from pydantic import ValidationError
 
 from app.agent.permissions import is_pure_attachment_message
 from app.ai.messages import UserMessage
+from app.application.session import attachment_files as attachment_files_mod
 from app.application.session.attachment_files import AttachmentFiles
 from app.application.session.attachment_normalize import (
     MAX_JSON_DEPTH,
@@ -296,6 +298,54 @@ def test_markdown_html_false_safety_preserves_readable_markdown():
 
     tokens = MarkdownIt("commonmark", {"html": False}).enable("table").parse(out)
     assert not any(t.type in ("html_block", "html_inline") for t in tokens)
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "<scr<script>ipt>alert(1)</scr</script>ipt>",
+        "<<script>script>alert(1)<</script>/script>",
+        "<script<script>>alert(1)</script>",
+        "<SCR<SCRIPT>IPT>alert(1)</SCR</SCRIPT>IPT>",
+    ],
+)
+def test_normalize_markdown_removes_reassembled_script_tags(src: str):
+    out = normalize_markdown(src)
+    assert "<script" not in out.lower()
+    assert "</script" not in out.lower()
+    assert "alert(1)" not in out
+
+
+def test_normalize_markdown_nested_tag_property_across_fragment_combinations():
+    # 组合爆炸属性：任意标签碎片拼接后不得残留 script 起止标签
+    fragments = ("<scr", "script>", "<script>", "</script>", "ipt>", "</scr", "<", ">")
+    for size in (2, 3):
+        for combo in itertools.product(fragments, repeat=size):
+            src = "".join(combo)
+            out = normalize_markdown(src)
+            assert "<script" not in out.lower(), src
+            assert "</script" not in out.lower(), src
+
+
+def test_prepare_decodes_each_upload_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    original_decode = attachment_files_mod.decode_attachment_bytes
+    calls: list[str] = []
+
+    def spy_decode(raw: bytes, file_name: str) -> str:
+        calls.append(file_name)
+        return original_decode(raw, file_name)
+
+    monkeypatch.setattr(attachment_files_mod, "decode_attachment_bytes", spy_decode)
+    files = _files(tmp_path)
+    files.prepare(
+        SESSION_ID,
+        [
+            _upload_dict("a.html", "<p>卧推</p>".encode("gb18030")),
+            _upload_dict("b.md", "# 深蹲\n".encode("utf-8")),
+        ],
+        existing={},
+    )
+    assert sorted(calls) == ["a.html", "b.md"]
 
 
 def test_raw_and_normalized_size_limits_and_metadata_size_bytes(tmp_path: Path):
