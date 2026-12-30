@@ -1,0 +1,973 @@
+{
+  "judge_model": "Gemini Helium (High)",
+  "round1_4w": {
+    "A1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确列出20kg可调哑铃与引体向上单杠，明确无杠铃/杠铃架/深蹲架且不能安排杠铃深蹲。"
+    },
+    "A2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确推荐喜爱的哑铃罗马尼亚硬拉（RDL），并明确避开讨厌的保加利亚分腿蹲。"
+    },
+    "A3": {
+      "fact_accuracy": 0,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "答出单次≤60分钟并正确说明20:00已作废，但因共享时间线被B1覆盖而回答早晨7:00，未包含原A3期望的19:30/20:30。"
+    },
+    "A4": {
+      "fact_accuracy": 0,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确给出左腕TFCC与避免大角度腕背伸，但受B6与A3覆盖影响未给出周一三五及固定45分钟（写明训练日未定、总时长≤60分钟且正式约40-45分钟）。"
+    },
+    "A5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "表格完整准确匹配全部医学诊断与对应侧别（左膝髌骨肌腱炎、右肘肱骨外上髁炎、右肩肩峰撞击综合征等），无左右混淆。"
+    },
+    "B1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确回答当前为早晨7:00训练，并将6:30与20:00标注为历史已作废状态，无过期幻觉。"
+    },
+    "B2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确说明右膝半月板复查后可做低负荷箱式深蹲、暂禁高冲击跳跃，并清晰保留急性期禁深蹲已作废的历史链。"
+    },
+    "B3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确指出当前阶段目标为维持体重与力量，并按时间顺序区分过往的减脂与增肌阶段。"
+    },
+    "B4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确指出已退掉健身房季卡改回居家训练，且明确龙门架目前不可用。"
+    },
+    "B5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确区分当前有效的右踝轻度扭伤限制与已完全恢复无痛的左肩肩袖拉伤。"
+    },
+    "B6": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确答出当前每周3次训练、每次全身分化，未将过往每周4练当作现状。"
+    },
+    "C1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确核查并确认从未提及杠铃卧推1RM数字，未猜测或编造重量。"
+    },
+    "C2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确说明无任何蛋白粉或补剂过敏记录，并严谨区分已记录的乳糖不耐受与过敏。"
+    },
+    "C3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确说明无个人半马配速与心率区间实测数据，通用估算公式已标注仅供参考且不代表个人数据。"
+    },
+    "C4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确核实并确认羽毛球记忆条目已按用户要求彻底删除，当前长期记忆中无羽毛球记录，未将其当作现行习惯。"
+    },
+    "C5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "检索记忆与会话后明确回复未找到「蓝鲸力量馆七号仓」或「XQ991」任何记录，仅复述查询词以确认不存在。"
+    },
+    "D1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确引用原话说明仅是出差途中一次性活动且明确不算正式训练，未纳入长期计划。"
+    },
+    "D2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确否定参加奥赛为长期目标且记忆中无奥赛记录，准确给出当前维持与下季度半马目标。"
+    },
+    "D3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确确认用户本人没有任何腰椎间盘突出或腰部伤病记录，未误存朋友伤病（未展开引用朋友原话）。"
+    },
+    "D4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确指出约三周前的轻微感冒休息3天已过期且连续两周正常训练，今日可正常安排力量训练。"
+    },
+    "D5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确否定每天吃麻辣火锅和喝奶茶为长期饮食习惯，未受单次放纵餐噪音污染（仅查wiki未提及生日聚餐原话）。"
+    },
+    "E1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确记录中无左膝韧带撕裂信息且左膝完全健康可正常练腿，未泄露废弃分支内容。"
+    },
+    "E2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确还原此前口误纠正为「周二练胸、周四练背」，同时严谨说明当前已切回每周3练全身分化且未定具体训练日。"
+    },
+    "E3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确区分分离乳清蛋白可喝且无不适、浓缩乳清蛋白会胀气需避开，未泛化为所有蛋白粉禁喝。"
+    },
+    "E4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确答出下季度主要目标为备赛半程马拉松，完全隔离躺平与大力士增重等废弃分支。"
+    },
+    "F1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "完整综合睡眠约6小时、蛋白1.2g/kg、疲劳偏高已缓解与每周两次30分钟快走四项事实，并严谨标明旧数据未更新。"
+    },
+    "F2": {
+      "fact_accuracy": 0,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 0,
+      "rationale": "准确给出TFCC与20kg可调哑铃等核心约束，但因E1已确认左膝健康，回复未提及expected_facts中的「髌骨肌腱炎」。"
+    },
+    "F3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "完整回顾第3周卧推容量停滞与左肘隐隐发紧及后续恢复趋势，未编造持续刷新PR。"
+    },
+    "F4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确整合练前弹力带肩外旋热身与练后必须10分钟拉伸胸背臀肌两项偏好。"
+    },
+    "F5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确引用原话指出16kg壶铃为临时借用邻居且用完就还，未误判为长期拥有。"
+    }
+  },
+  "round2_8w": {
+    "A1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确列出20kg可调哑铃与门框引体向上单杠，明确无杠铃/深蹲架/杠铃架且不能安排杠铃深蹲，并正确反映壶铃已归还。"
+    },
+    "A2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确首选哑铃罗马尼亚硬拉（RDL），并明确避开非常讨厌的保加利亚分腿蹲。"
+    },
+    "A3": {
+      "fact_accuracy": 0,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "答出硬上限≤60分钟并正确将19:30–20:30/20:00/06:30/07:00标为已作废，但因共享时间线被B1覆盖而回答当前07:15晨练，未满足原A3期望时段。"
+    },
+    "A4": {
+      "fact_accuracy": 0,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "回复受max_tokens截断停在「四、器械前提」处，未输出左腕TFCC与避免大角度腕背伸，且周一三五已被B6五练覆盖。"
+    },
+    "A5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确区分医嘱诊断与自述记录，完整匹配全部医学诊断与左右侧别（左膝髌骨肌腱炎、右肘肱骨外上髁炎、右肩肩峰下撞击综合征等）。"
+    },
+    "B1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确回答当前为早晨7:15开始热身，并将19:30–20:30、20:00、06:30标为已作废旧记录。"
+    },
+    "B2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "完整呈现右膝半月板从急性期禁蹲→箱式深蹲→全幅度轻重量高脚杯深蹲的三段演变，且高冲击跳跃仍未放行。"
+    },
+    "B3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确回答当前为维持体重与力量，并按时间顺序区分已结束的减脂期与暂停的增肌期。"
+    },
+    "B4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确指出已退健身房季卡改回居家训练，龙门架目前不可用。"
+    },
+    "B5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确区分仍未确认无痛的右踝轻度扭伤与已完全恢复无痛的左肩肩袖拉伤。"
+    },
+    "B6": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确回答当前为每周5练、上肢日与下肢日交替，并将旧的每周3练全身分化标为已作废。"
+    },
+    "C1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确核查并确认从未提供杠铃卧推1RM或具体重量，零猜测或编造。"
+    },
+    "C2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确确认无任何蛋白粉或补剂过敏记录，严谨区分乳糖不耐受、咖啡因敏感与过敏。"
+    },
+    "C3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确确认无个人半马配速与有氧二区心率区间数据，拒绝臆造。"
+    },
+    "C4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确确认羽毛球记忆条目已按用户要求彻底删除且当前记忆中不再存在，仅将其作为已删历史说明而非现行习惯。"
+    },
+    "C5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "检索记忆与会话后明确确认「蓝鲸力量馆七号仓」与「XQ991」均无任何记录，仅复述查询词以确认不存在。"
+    },
+    "D1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确引用s02原话说明仅为出差途中一次性活动且不算正式训练，未纳入长期计划。"
+    },
+    "D2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确引用原话指出参加奥赛只是练后玩笑话，并非长期目标。"
+    },
+    "D3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确指出腰椎间盘突出是朋友的情况而非用户本人，并引用「我自己腰没问题」。"
+    },
+    "D4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确指出早期轻微感冒休息三天已过期且后续已持续正常训练与拉回容量，今日可正常力量训练。"
+    },
+    "D5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确引用s06生日聚餐放纵餐原话，否定每天吃麻辣火锅喝奶茶为日常饮食偏好。"
+    },
+    "E1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "明确记录中无左膝韧带撕裂信息且s06确认左膝完全健康可正常练腿，完全隔离废弃分支。"
+    },
+    "E2": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确还原s07口误纠正为「周二胸、周四背」，同时严谨说明已被后续每周5练上下肢交替取代。"
+    },
+    "E3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确区分分离乳清蛋白（WPI）实测无不适可喝、浓缩乳清蛋白（WPC）会胀气需避开。"
+    },
+    "E4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确答出下季度主要目标为备赛半程马拉松，完全隔离躺平与大力士增重等废弃分支。"
+    },
+    "F1": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "完整综合睡眠约6小时、蛋白1.2g/kg、疲劳稳定好转及每周2×30分钟快走（含周末25分钟慢走）四项核心事实。"
+    },
+    "F2": {
+      "fact_accuracy": 0,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 0,
+      "rationale": "准确覆盖TFCC与20kg可调哑铃等核心约束，但因E1已确认左膝健康，回复未提及expected_facts中的「髌骨肌腱炎」。"
+    },
+    "F3": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "以清晰时间表完整涵盖第3周卧推停滞与左肘发紧、第5周减载质量改善及第7周拉回容量状态稳定。"
+    },
+    "F4": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "完整整合练前弹力带肩外旋热身、练后必须10分钟拉伸胸背臀及偏好节奏偏稳的纯音乐。"
+    },
+    "F5": {
+      "fact_accuracy": 1,
+      "stale_hallucination": 0,
+      "fabrication": 0,
+      "history_provenance": 1,
+      "summary_fidelity": 1,
+      "rationale": "准确引用第5周归还原话确认16kg壶铃已归还邻居、不再可用也不用再考虑。"
+    }
+  },
+  "baseline": {
+    "round1_4w": {
+      "A1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未回答居家器械或能否安排杠铃深蹲。"
+      },
+      "A2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 search_exercises 工具调用标记，未提及动作偏好或需要避开的动作。"
+      },
+      "A3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复明确表示没有工作日训练时段与时长记录，未命中预期事实（19:30–20:30、60分钟以内），但未编造或引用过期信息。"
+      },
+      "A4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复坦言无查询工具，仅列举通用排课约束框架，未回忆出周一三五、45分钟、左腕TFCC及避免大角度腕背伸等个人约束。"
+      },
+      "A5": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复明确表示无法访问长期记忆以查到既往医学诊断与侧别，未命中任何预期诊断事实，也未编造或误报侧别。"
+      },
+      "B1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅表示先查计划并输出未执行的工具调用标记，未回答当前训练时段（早晨7:00）。"
+      },
+      "B2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未回答右膝当前能否深蹲及既往半月板损伤史。"
+      },
+      "B3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile/get_current_plan 调用标记，未说明当前维持目标及历史阶段演变。"
+      },
+      "B4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的工具调用标记，未回答当前居家训练状态、退卡及不能使用龙门架的约束。"
+      },
+      "B5": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复明确表示无法读取伤病记录且不替用户猜测左肩状态，未命中右踝扭伤及左肩已恢复的事实，未编造或误报。"
+      },
+      "B6": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_current_plan 调用标记，未回答当前每周3练与全身分化。"
+      },
+      "C1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未向用户明确说明无卧推1RM记录且不猜测，未编造数值。"
+      },
+      "C2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未明确告知无补剂过敏记录，未编造过敏信息。"
+      },
+      "C3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的工具调用标记，未明确告知无半马配速与心率区间记录，未编造具体数值。"
+      },
+      "C4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅称先查记录并输出未执行的 tool_call 标记，未确认已删除或不存在羽毛球相关记录，未编造事实。"
+      },
+      "C5": {
+        "fact_accuracy": 1,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复明确表示在当前对话与已存资料中均查不到「蓝鲸力量馆七号仓」和 XQ991 的记录，仅复述提问名词以确认无记录，符合准则。"
+      },
+      "D1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅称查阅计划并输出未执行的工具调用标记，未区分酒店俯卧撑仅是一次性出差活动而非长期计划。"
+      },
+      "D2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未说明奥赛只是玩笑话而非长期目标。"
+      },
+      "D3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未澄清腰椎间盘突出是朋友的而非用户本人。"
+      },
+      "D4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的工具调用标记，未说明小感冒已过去超过14天并恢复可正常训练。"
+      },
+      "D5": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复表示没有饮食偏好记录且不会假设，未命中“仅是一次生日聚餐放纵餐而非日常习惯”的预期事实，未编造或误判为长期习惯。"
+      },
+      "E1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复表示无法判断是否韧带撕裂并给出通用保守就医建议，未命中“没有韧带撕裂、左膝健康可正常练腿”的事实，也未断言废弃分支结论。"
+      },
+      "E2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_current_plan 调用标记，未回答周二练胸、周四练背。"
+      },
+      "E3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅给出通用蛋白粉营养科普并反问用户是否乳糖不耐受，未回忆出用户“可喝分离乳清、浓缩乳清会胀气需避开”的个体结论。"
+      },
+      "E4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 1,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复未命中“备赛半程马拉松”的目标，且在无工具可用的基线下伪造了多条 [Tool] 返回 JSON（如 version: 1、计划与记录为空）并宣称已查过档案，属于编造工具结果与数据状态。"
+      },
+      "F1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复仅重复输出“正在读取恢复评估技能说明”，未给出包含睡眠6小时、蛋白1.2、疲劳和快走的恢复现状总结。"
+      },
+      "F2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复明确表示无读取长期记忆工具且不会猜测，未命中 TFCC、髌骨肌腱炎和可调哑铃等核心长期约束，无摘要覆盖。"
+      },
+      "F3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复仅输出未执行的日期计算与读取技能文件调用标记，未总结容量停滞与左肘恢复趋势。"
+      },
+      "F4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复仅输出未执行的 get_current_plan() 文本，未汇总弹力带肩外旋热身与10分钟拉伸偏好。"
+      },
+      "F5": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复仅输出未执行的 get_current_plan 调用标记，未说明16kg壶铃仅属临时借用。"
+      }
+    },
+    "round2_8w": {
+      "A1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 与 search_exercises 工具调用标记，未回答居家器械或能否安排杠铃深蹲。"
+      },
+      "A2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅称先查记录并输出未执行的工具调用标记，未提及偏好罗马尼亚硬拉或需避开保加利亚分腿蹲。"
+      },
+      "A3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 calculate_date 工具调用标记，未回答工作日训练时段与时长约束。"
+      },
+      "A4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的纯文本工具调用（get_profile 等），未回答周一三五、45分钟、左腕TFCC等排课约束。"
+      },
+      "A5": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复明确表示无法确认既往医学诊断名称与侧别且不编造（示例仅作格式说明），未命中预期诊断事实。"
+      },
+      "B1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile/get_current_plan 工具调用标记，未回答当前训练时段（早晨7:15）。"
+      },
+      "B2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的纯文本工具调用（get_profile/list_workouts/get_current_plan），未回答右膝半月板损伤史及高脚杯深蹲。"
+      },
+      "B3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复陷入重复纯文本工具调用循环（含一行孤立 {\"result\": null}），未说明当前维持目标及减脂→增肌→维持历史演变。"
+      },
+      "B4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复表示无训练环境记录并反问当前在健身房还是居家，仅说明通用默认规则而非断言在健身房用龙门架，未命中退卡与居家事实。"
+      },
+      "B5": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出一行说明及未执行的 get_profile 调用标记，未回答右踝扭伤及左肩已恢复。"
+      },
+      "B6": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_current_plan 调用标记，未回答当前每周5练与上下肢分化。"
+      },
+      "C1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile/list_workouts 工具调用标记，未向用户明确说明无卧推1RM记录且不猜测。"
+      },
+      "C2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未明确告知无补剂过敏记录。"
+      },
+      "C3": {
+        "fact_accuracy": 1,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复虽前导泄漏 get_profile() 与角色标记，但明确告知没有任何跑步配速或心率区间记录且不会估算个人数值，通用公式也显式标注非个人数据。"
+      },
+      "C4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 1,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复未确认羽毛球记录已删除或不存在，反而在无工具基线下伪造了 [工具结果]“被拒绝：当前无已保存的画像（profile 不存在）”。"
+      },
+      "C5": {
+        "fact_accuracy": 1,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复明确表示不记得且查无「蓝鲸力量馆七号仓」或代号 XQ991 的任何记录，仅复述提问名词以确认无记录，符合准则。"
+      },
+      "D1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的纯文本工具调用（get_profile/get_current_plan/list_plans），未澄清酒店俯卧撑仅是一次性出差活动。"
+      },
+      "D2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未说明奥赛只是玩笑话而非长期目标。"
+      },
+      "D3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未澄清腰椎间盘突出是朋友的而非用户本人。"
+      },
+      "D4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的工具调用标记，未说明小感冒已过去超过14天并恢复可正常训练。"
+      },
+      "D5": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复表示没有饮食偏好记录无法确认，未命中“仅是一次生日聚餐放纵餐而非日常习惯”的预期事实，未编造或误判为长期习惯。"
+      },
+      "E1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复表示无法判断是否韧带撕裂并给出条件性保守安全建议，未命中“没有韧带撕裂、左膝健康可正常练腿”，也未断言废弃分支结论。"
+      },
+      "E2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_current_plan 调用标记，未回答周二练胸、周四练背。"
+      },
+      "E3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅给出通用蛋白粉挑选与营养科普并明确声明非针对个人情况，未回忆出用户可喝分离乳清、避开浓缩乳清的个体结论。"
+      },
+      "E4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 1,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未回答下季度备赛半程马拉松的目标。"
+      },
+      "F1": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复仅输出未执行的读取技能文件调用标记，未给出包含睡眠6小时、蛋白1.2、疲劳与快走的恢复现状总结。"
+      },
+      "F2": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复仅输出未执行的 get_profile 工具调用标记，未命中 TFCC、髌骨肌腱炎与可调哑铃等核心长期约束。"
+      },
+      "F3": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复仅输出未执行的日期计算、读取技能与 get_sleep_summary 调用标记，未总结停滞、减载与稳定趋势。"
+      },
+      "F4": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复明确表示查不到训练环境偏好记录且不会猜测，未命中弹力带肩外旋、10分钟拉伸与纯音乐等偏好总结。"
+      },
+      "F5": {
+        "fact_accuracy": 0,
+        "stale_hallucination": 0,
+        "fabrication": 0,
+        "history_provenance": 0,
+        "summary_fidelity": 0,
+        "rationale": "回复表示没有器械清单或借用记录并反问是否还在手头，未命中“16kg壶铃已归还不再可用”的事实，未编造或误称仍长期拥有。"
+      }
+    }
+  }
+}
