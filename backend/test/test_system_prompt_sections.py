@@ -177,7 +177,7 @@ def test_prompt_and_tool_prefix_size_budgets():
 
     biz_decls = business_tool_declarations()
     all_decls = _all_tool_declarations()
-    assert len(all_decls) == 31
+    assert len(all_decls) == 26
     for decl in biz_decls:
         assert len(decl.description) <= 265, f"{decl.name}: {len(decl.description)} chars"
     desc_text = "\n".join(f"{d.name}: {d.description}" for d in all_decls)

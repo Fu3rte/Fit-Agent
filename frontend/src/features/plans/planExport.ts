@@ -40,17 +40,6 @@ function escapeMarkdownText(value: string): string {
   return value.replace(/\r\n?/g, "\n").replace(MARKDOWN_ESCAPE_CHARS, (ch) => `\\${ch}`);
 }
 
-function escapeMarkdownInlineCode(value: string): string {
-  const normalized = value.replace(/\r?\n/g, " ");
-  let maxTicks = 0;
-  for (const match of normalized.matchAll(/`+/g)) {
-    if (match[0].length > maxTicks) maxTicks = match[0].length;
-  }
-  const fence = "`".repeat(maxTicks + 1);
-  const pad = normalized.startsWith("`") || normalized.endsWith("`") ? " " : "";
-  return `${fence}${pad}${normalized}${pad}${fence}`;
-}
-
 export function sanitizeFilenamePart(value: string): string {
   return value.replace(WINDOWS_INVALID_FILE_CHARS, "").trim().replace(/[. ]+$/g, "");
 }
@@ -101,15 +90,6 @@ export function serializePlanMarkdown(
     lines.push("", "## 整体说明", "", escapeMarkdownText(content.notes));
   }
 
-  lines.push("", "## 建议字段", "");
-  if (content.suggested_fields.length === 0) {
-    lines.push("- 无");
-  } else {
-    for (const field of content.suggested_fields) {
-      lines.push(`- ${escapeMarkdownInlineCode(field)}`);
-    }
-  }
-
   return `${lines.join("\n")}\n`;
 }
 
@@ -141,8 +121,6 @@ th { border-top: 0; color: #5c5a57; font-weight: 500; }
 .notes { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid #efeeec; font-size: 13px; color: #5c5a57; white-space: pre-wrap; overflow-wrap: anywhere; }
 .notes-first { margin: 0; font-size: 13px; color: #5c5a57; white-space: pre-wrap; overflow-wrap: anywhere; }
 ul { margin: 0; padding-left: 20px; font-size: 13px; }
-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; background: #f2f1ef; padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
-.empty { margin: 0; font-size: 13px; color: #5c5a57; }
 `.trim();
 
 export function serializePlanHtml(
@@ -174,11 +152,6 @@ export function serializePlanHtml(
       ? `<section class="card"><h2>整体说明</h2><p class="notes-first">${escapeHtml(content.notes)}</p></section>`
       : "";
 
-  const suggestedHtml =
-    content.suggested_fields.length === 0
-      ? `<p class="empty">无</p>`
-      : `<ul>${content.suggested_fields.map((field) => `<li><code>${escapeHtml(field)}</code></li>`).join("")}</ul>`;
-
   return [
     "<!doctype html>",
     '<html lang="zh-CN">',
@@ -194,7 +167,6 @@ export function serializePlanHtml(
     `<header><h1>训练计划</h1><p class="meta">循环：${repeatLabel(content.repeat)}</p></header>`,
     `<section class="grid">${daysHtml}</section>`,
     overallNotesHtml,
-    `<section class="card"><h2>建议字段</h2>${suggestedHtml}</section>`,
     "</main></body>",
     "</html>",
     "",

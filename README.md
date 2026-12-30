@@ -182,7 +182,7 @@ uv run python -m app.agent.trace_report metrics
 uv run python -m app.agent.trace_report show --run-id <UUID>
 ```
 
-`backend/test` 包含 69 个 pytest 文件（1439 个用例）与 13 个 `test/check_*.py` 端到端自检脚本，形如 `uv run python -m test.check_business_profile`；部分脚本依赖真实模型服务。评测入口位于 `backend/evaluation`，在 `backend` 目录执行，示例：
+`backend/test` 包含 69 个 pytest 文件（1439 个用例）与 12 个 `test/check_*.py` 端到端自检脚本，形如 `uv run python -m test.check_business_profile`；部分脚本依赖真实模型服务。评测入口位于 `backend/evaluation`，在 `backend` 目录执行，示例：
 
 ```bash
 uv run --locked --env-file .env python -m evaluation.retrieval run --dataset dataset/evaluation/rebuild-v7 --groups hybrid --rerank

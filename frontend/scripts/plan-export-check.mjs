@@ -103,7 +103,7 @@ assert.ok(html.includes("未在动作数据集内核实"));
 assert.ok(html.includes("0s"));
 assert.ok(!html.includes("http://") && !html.includes("https://"), "HTML must have no external URLs");
 
-// 3. Markdown escaping & full structural fields (repeat, rest_seconds including 0, suggested_fields, notes)
+// 3. Markdown escaping & structural fields (repeat, rest_seconds including 0, notes; no suggested_fields)
 const md = serializePlanMarkdown(fullPlan, equipment);
 assert.ok(md.includes("循环：是"));
 assert.ok(md.includes("| 0s |"));
@@ -117,9 +117,10 @@ assert.ok(md.includes("未在动作数据集内核实"));
 assert.ok(md.includes("训练说明\n保持规范"));
 assert.ok(md.includes("主动恢复"));
 assert.ok(md.includes("整体备注内容"));
-assert.ok(md.includes("`/repeat`"));
-assert.ok(md.includes("`/days/0/focus`"));
-assert.ok(md.includes("`/days/0/exercises/0/rest_seconds`"));
+assert.ok(!md.includes("建议字段"));
+for (const suggested_fields of [[], ["/notes"], ["/repeat", "/days/0/exercises/0/sets"], ["/days/0/`x`", "/notes\n- 注入"]]) {
+  assert.equal(serializePlanMarkdown({ ...fullPlan, suggested_fields }, equipment), md);
+}
 
 const mdSpecial = serializePlanMarkdown(
   parsePlanContent({
@@ -140,11 +141,15 @@ const mdSpecial = serializePlanMarkdown(
 assert.ok(mdSpecial.includes("循环：未指定"));
 assert.ok(mdSpecial.includes("推\\|拉"));
 assert.ok(mdSpecial.includes("A\\|B\\<script\\>\\[x\\](y)\\`z\\`"));
-assert.ok(mdSpecial.includes("## 建议字段\n\n- 无"));
+assert.ok(!mdSpecial.includes("建议字段"));
 assert.ok(!mdSpecial.includes("整体说明"));
 
 // 4. HTML bodyweight rule matches PlanBoard & missing equipment throws
 const fullHtml = serializePlanHtml(fullPlan, equipment);
+for (const suggested_fields of [[], ["/notes"], ["/repeat", "/days/0/exercises/0/sets"], [`/days/0/notes/${xssPayload}`]]) {
+  assert.equal(serializePlanHtml({ ...fullPlan, suggested_fields }, equipment), fullHtml);
+}
+assert.ok(!fullHtml.includes("建议字段"));
 assert.ok(fullHtml.includes("12.5kg（单只器械重量）"));
 assert.ok(!fullHtml.includes("10kg（单只器械重量）"));
 assert.ok(fullHtml.includes("15kg（外加负重（不含体重））"));
@@ -162,17 +167,5 @@ assert.equal(buildPlanExportFilename(PLAN_ID, undefined, "md"), "训练计划-12
 assert.equal(buildPlanExportFilename("a\\b:c*d?e\"f<g>h|i", null, "html"), "训练计划-abcd.html");
 assert.equal(sanitizeFilenamePart("a/\\:*?\"<>|\x00\x1f. "), "a");
 assert.equal(buildPlanExportFilename(":::???", null, "json"), "训练计划-plan.json");
-
-// 6. Backtick fence safety for suggested_fields in Markdown
-const backtickMd = serializePlanMarkdown(
-  parsePlanContent({
-    repeat: true,
-    days: [{ kind: "rest", focus: null, exercises: [], notes: null }],
-    notes: null,
-    suggested_fields: ["/days/0/`x`"],
-  }),
-  equipment,
-);
-assert.ok(backtickMd.includes("`` /days/0/`x` ``"));
 
 console.log("PASS: 计划导出 JSON 契约、HTML 转义/CSP/零脚本、Markdown 转义与完整字段、自重规则、缺目录抛错与文件名净化");

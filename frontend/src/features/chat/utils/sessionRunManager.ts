@@ -50,8 +50,8 @@ const OBSERVABILITY_EVENTS = new Set([
   "compaction_start", "compaction_end", "done", "error",
 ]);
 
-function summarizeRounds(rounds: ReActRound[]): OverviewRoundSummary[] {
-  return rounds.map((r) => ({
+export function summarizeRounds(rounds: ReActRound[]): OverviewRoundSummary[] {
+  return rounds.filter((r) => r.confirmation === undefined).map((r) => ({
     id: r.id,
     run_id: r.run_id,
     request_entry_id: r.request_entry_id,

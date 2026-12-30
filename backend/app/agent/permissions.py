@@ -2,7 +2,6 @@ from collections.abc import Callable, Sequence
 from threading import Event
 
 from app.agent.tool import BeforeToolCall, BeforeToolCallContext, BeforeToolCallResult
-from app.agent.tools.files import check_file_permission
 from app.ai.messages import Message, TextContent, UserMessage
 
 PURE_ATTACHMENT_BLOCKED_REASON = (
@@ -34,6 +33,6 @@ def create_before_tool_call(*, is_pure_attachment: Callable[[], bool] | None = N
         name = context.tool_call.name
         if is_pure_attachment is not None and is_pure_attachment() and is_pure_attachment_blocked_tool(name):
             return BeforeToolCallResult(block=True, reason=PURE_ATTACHMENT_BLOCKED_REASON)
-        return check_file_permission(context) if name in {"write", "edit"} else None
+        return None
 
     return before_tool_call

@@ -47,7 +47,7 @@ BLOCKED_TOOLS = sorted(
 READ_ONLY_TOOLS = sorted(
     name for name in ALL_BUSINESS_TOOLS if name not in BLOCKED_TOOLS
 )
-FILE_READ_TOOLS = ["read", "grep", "find", "ls"]
+FILE_READ_TOOLS = ["read"]
 
 
 class _EmptyArgs(BaseModel):

@@ -65,6 +65,14 @@ _EXPECTED_PREEXISTING_TOOLS = {
     "prepare_plan_adjustment",
 }
 
+_EXPECTED_MEMORY_TOOLS = {
+    "search_sessions",
+    "read_session_entries",
+    "search_memory",
+    "read_memory",
+    "flag_memory_note",
+}
+
 _REMOVED_HEALTH_TOOLS = {
     "get_health_recovery_context",
     "get_health_metrics",
@@ -340,12 +348,12 @@ async def test_routes_pair_cache_stale_auth_expired_and_disconnect() -> None:
         await service.aclose()
 
 
-def test_business_tool_declarations_exact_20_with_single_sleep_tool() -> None:
+def test_business_tool_declarations_exact_25_with_single_sleep_tool() -> None:
     names = [decl.name for decl in business_tool_declarations()]
-    assert len(names) == 20
+    assert len(names) == 25
     assert len(names) == len(set(names))
     name_set = set(names)
-    assert name_set == _EXPECTED_PREEXISTING_TOOLS | {"get_sleep_summary"}
+    assert name_set == _EXPECTED_PREEXISTING_TOOLS | _EXPECTED_MEMORY_TOOLS | {"get_sleep_summary"}
     assert name_set.isdisjoint(_REMOVED_HEALTH_TOOLS)
 
 

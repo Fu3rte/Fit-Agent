@@ -7,7 +7,6 @@ import pytest
 from app.agent.tools.files import (
     ReadArguments,
     WorkspaceAccessDenied,
-    WriteArguments,
     create_file_tools,
 )
 from evaluation.scenarios import RuntimeHandle, _verify_initial_projection
@@ -75,8 +74,11 @@ def test_skills_generation_real_file_permissions_and_workspace_isolation(tmp_pat
         off["read"].execute("denied", args, None, None)
     actual = on["read"].execute("allowed", args, None, None)
     assert "training-theory" in actual.content[0].text
+    assert set(off) == {"read"}
     path = f"sessions/{session}/workspace/note.txt"
-    off["write"].execute("write", WriteArguments(path=path, content="离线文件边界"), None, None)
+    workspace_file = tmp_path / path
+    workspace_file.parent.mkdir(parents=True)
+    workspace_file.write_text("离线文件边界", encoding="utf-8")
     assert "离线文件边界" in off["read"].execute("read", ReadArguments(path=path), None, None).content[0].text
     foreign = create_file_tools(other, tmp_root=tmp_path, allow_skills=False)
     with pytest.raises(WorkspaceAccessDenied):

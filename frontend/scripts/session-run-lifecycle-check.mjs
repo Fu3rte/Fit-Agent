@@ -6,6 +6,7 @@ import { createServer } from "vite";
 
 const server = await createServer({ appType: "custom", logLevel: "silent", server: { middlewareMode: true } });
 const { reconcileLedger, mergeHistoryRounds } = await server.ssrLoadModule("/src/features/chat/utils/sessionHistory.ts");
+const { summarizeRounds } = await server.ssrLoadModule("/src/features/chat/utils/sessionRunManager.ts");
 await server.close();
 
 const operation = {
@@ -46,4 +47,21 @@ const shown = mergeHistoryRounds([current], [stale])[0].entries;
 assert.equal(shown.filter((entry) => entry.id === steeringId).length, 1);
 assert.equal(shown.find((entry) => entry.id === steeringId).steering.status, "consumed");
 
-console.log("PASS: 受理前后实时状态、未提交消息、历史终态与 Steering 去重保持正确");
+for (let mask = 0; mask < 64; mask += 1) {
+  const input = Array.from({ length: 6 }, (_, i) => {
+    const isConfirmation = (mask & (1 << i)) !== 0;
+    return {
+      id: isConfirmation ? `confirmation:e${i}` : `run-${i}`,
+      ...(!isConfirmation && i % 2 === 0 ? { run_id: `run-${i}` } : {}),
+      status: "completed",
+      entries: [],
+      ...(isConfirmation ? { confirmation: { title: "已保存" } } : {}),
+    };
+  });
+  const snapshot = structuredClone(input);
+  const summarized = summarizeRounds(input);
+  assert.deepEqual(summarized.map((r) => r.id), input.filter((r) => r.confirmation === undefined).map((r) => r.id));
+  assert.deepEqual(input, snapshot);
+}
+
+console.log("PASS: 受理前后实时状态、未提交消息、历史终态、Steering 去重与确认轮次过滤保持正确");

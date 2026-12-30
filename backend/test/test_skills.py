@@ -329,29 +329,15 @@ def test_skills_are_read_only_and_session_boundaries_hold():
     assert message.is_error is False, text(message)
     assert "正文" in text(message)
     original = entry.read_text(encoding="utf-8")
-
-    for message in (
-        invoke(tools, "write", {"path": "skills/alpha/SKILL.md", "content": "changed"}),
-        invoke(
-            tools,
-            "edit",
-            {
-                "path": "skills/alpha/SKILL.md",
-                "old_text": "正文",
-                "new_text": "changed",
-            },
-        ),
-        invoke(tools, "write", {"path": "skills/alpha/new.md", "content": "new"}),
-    ):
-        assert message.is_error is True, text(message)
+    assert set(tools) == {"read"}
     assert entry.read_text(encoding="utf-8") == original
-    assert not (skills_root / "alpha" / "new.md").exists()
 
     workspace = f"sessions/{TEST_SESSION}/workspace"
-    message = invoke(tools, "write", {"path": f"{workspace}/note.md", "content": "note"})
-    assert message.is_error is False, text(message)
     workspace_file = root / "tmp" / workspace / "note.md"
-    assert workspace_file.read_text(encoding="utf-8") == "note"
+    workspace_file.parent.mkdir(parents=True)
+    workspace_file.write_text("note", encoding="utf-8")
+    message = read(tools, f"{workspace}/note.md")
+    assert message.is_error is False and "note" in text(message)
 
     attachments = root / "tmp" / "sessions" / TEST_SESSION / "attachments"
     attachments.mkdir(parents=True)

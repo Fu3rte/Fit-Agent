@@ -20,7 +20,7 @@ from langfuse.api import (
     ScoreV3_Categorical,
 )
 
-from app.agent.tools.files import ReadArguments, WriteArguments, create_file_tools
+from app.agent.tools.files import ReadArguments, create_file_tools
 from evaluation import skills_judge
 from evaluation.contracts import BusinessProjection
 from evaluation.scenarios import EventCapture, ToolCallCapture
@@ -508,27 +508,26 @@ def test_skills_scoring_local_event_coverage(unrun_skills_run, tmp_path, trigger
     negative = [case for case in cases if not case.should_use_skill]
 
     def observe(case, read):
-        # 记录真实本地工具执行；无模型回答及裁判反馈。
+        # read 分支真实执行工具，非 read 分支构造观测事件；无模型回答及裁判反馈。
         session_id = str(uuid4())
-        tools = create_file_tools(session_id, tmp_root=tmp_path / "local-tools")
         started = datetime.now(UTC).isoformat()
         if read:
-            name = "read"
+            tools = create_file_tools(session_id, tmp_root=tmp_path / "local-tools")
             args = ReadArguments(path="skills/training-theory/SKILL.md")
+            actual = tools["read"].execute(case.id, args, None, None)
+            call = ToolCallCapture(tool_call_id=case.id, tool_name="read",
+                                   arguments=args.model_dump(),
+                                   content=actual.content[0].text, is_error=False)
         else:
-            name = "write"
-            args = WriteArguments(path=f"sessions/{session_id}/workspace/observation.txt",
-                                  content="离线工具观测")
-        actual = tools[name].execute(case.id, args, None, None)
+            call = ToolCallCapture(tool_call_id=case.id, tool_name="get_profile",
+                                   arguments={}, content="{}", is_error=False)
         event = EventCapture(
             run_id=unrun_skills_run.name, scenario_id=case.id,
             event_id=case.id, event_type="local_tool_observation",
             source_event_id=None, session_id=session_id, operation_id=None,
             request_entry_id=None, terminal_status="completed", terminal_event="local_tool_result",
             before=BusinessProjection(), after=BusinessProjection(),
-            tool_calls=[ToolCallCapture(tool_call_id=case.id, tool_name=name,
-                                        arguments=args.model_dump(),
-                                        content=actual.content[0].text, is_error=False)],
+            tool_calls=[call],
         )
         record = seal_record(SampleRecord(
             run_id=unrun_skills_run.name, group="A1", case_id=case.id,

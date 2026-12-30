@@ -9,8 +9,11 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
-from time import time_ns
-from uuid import uuid4
+from time import monotonic, sleep, time_ns
+from uuid import UUID, uuid4
+
+from openai._streaming import SSEDecoder
+from pydantic import TypeAdapter
 
 from app.agent.skills import SKILLS_ROOT
 from app.application.business.profile import business_date
@@ -155,9 +158,109 @@ def turn_evidence(request: str, result: dict) -> dict:
     return {"input": request, "operation_id": result["operation_id"], "run_id": result["run_id"], "request_entry_id": result["request_entry_id"], "tool_calls": [{**tool, "content": (tool.get("content") or "")[:20000]} for tool in result["tools"]], "read_calls": read_records(result["tools"]), "final_answer": result["answer"]}
 
 
-def run_turn(http, session_id: str, request: str) -> dict:
-    from test.check_http import events, final_text, validate_events, wait_idle
+def wait_idle() -> None:
+    deadline = monotonic() + 75
+    while interface.active.locked() and monotonic() < deadline:
+        sleep(0.01)
+    assert not interface.active.locked(), "工作线程未释放运行占用"
 
+
+def events(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    for event in SSEDecoder().iter_bytes(response.iter_bytes()):
+        yield {
+            "event": event.event,
+            "data": TypeAdapter(dict).validate_json(event.data),
+        }
+
+
+def final_text(result) -> str:
+    final = next(event for event in reversed(result) if event["event"] == "message_end")
+    return "".join(block["text"] for block in final["data"]["content"] if block["type"] == "text")
+
+
+def validate_events(result):
+    assert result and result[-1]["event"] in {"done", "error"}
+    run_id = result[0]["data"]["run_id"]
+    UUID(run_id)
+    messages = {}
+    starts = {}
+    finals = {}
+    results = {}
+    for position, event in enumerate(result):
+        kind, data = event["event"], event["data"]
+        assert data["run_id"] == run_id
+        if kind in {"done", "error"}:
+            assert position == len(result) - 1
+            continue
+        if kind == "steering_status":
+            assert data["status"] in {"consumed", "discarded"}
+            continue
+        if kind == "custom_message":
+            assert data["type"] == "custom_message"
+            UUID(data["entry_id"])
+            UUID(data["parent_id"])
+            continue
+        if kind.startswith("message_"):
+            identifier = data["message_id"]
+            UUID(identifier)
+            if kind == "message_start":
+                assert identifier not in messages
+                messages[identifier] = False
+            else:
+                assert identifier in messages and not messages[identifier]
+            indices = [block["content_index"] for block in data["content"]]
+            assert indices == sorted(set(indices))
+            assert all(set(block) <= {
+                "content_index", "type", "text", "thinking", "tool_call_id", "name", "arguments",
+            } for block in data["content"])
+            if kind == "message_update":
+                assert data["update_type"] in {
+                    "text_start", "text_delta", "text_end", "thinking_start", "thinking_delta",
+                    "thinking_end", "toolcall_start", "toolcall_delta", "toolcall_end",
+                }
+                assert data["content_index"] in indices
+            elif kind == "message_end":
+                assert data["stop_reason"] in {"stop", "length", "toolUse", "error", "aborted"}
+                assert data["entry_id"] == identifier
+                UUID(data["parent_id"])
+                messages[identifier] = True
+            continue
+        call = data["tool_call_id"]
+        if kind == "tool_start":
+            assert call not in starts and isinstance(data["arguments"], dict)
+            assert any(item["event"] == "message_end" and item["data"]["stop_reason"] == "toolUse" for item in result[:position])
+            starts[call] = data
+        elif kind == "tool_execution_update":
+            assert call in starts and call not in results
+            assert data["tool_name"] == starts[call]["name"]
+            assert isinstance(data["content"], str) and type(data["is_error"]) is bool
+            assert "entry_id" not in data and "parent_id" not in data
+        elif kind == "tool_execution_end":
+            assert call in starts and call not in finals
+            assert data["tool_name"] == starts[call]["name"]
+            assert isinstance(data["content"], str) and type(data["is_error"]) is bool
+            assert "entry_id" not in data and "parent_id" not in data
+            finals[call] = data
+        else:
+            assert kind == "tool_result" and call in starts and call in finals and call not in results
+            assert type(data["is_error"]) is bool
+            assert data["content"] == finals[call]["content"]
+            assert data["is_error"] == finals[call]["is_error"]
+            UUID(data["entry_id"])
+            UUID(data["parent_id"])
+            results[call] = data["content"]
+    if result[-1]["event"] == "done":
+        assert result[-1]["data"]["status"] == "completed"
+        assert all(messages.values())
+        assert starts.keys() == finals.keys() == results.keys()
+        last = next(item for item in reversed(result) if item["event"] == "message_end")
+        assert result[-1]["data"]["stop_reason"] == last["data"]["stop_reason"] in {"stop", "length"}
+    return starts, results
+
+
+def run_turn(http, session_id: str, request: str) -> dict:
     operation_id = str(uuid4())
     body = {"session_id": session_id, "operation_id": operation_id, "request": request}
     with http.stream("POST", "/api/agent/run", json=body) as response:
@@ -363,7 +466,7 @@ def scenario_c1(http, evidence: dict) -> None:
     check(evidence, "回答非空", bool(answer.strip()), answer[:200])
     check(evidence, "说明证据强度", any(marker in answer for marker in ("有研究支持", "经验推断", "观察指标", "证据")), answer)
     _check_no_business_writes(evidence, tools)
-    evidence["observations"] = {"answer": answer, "read_paths": [item["path"] for item in reads], "business_tools": [tool["name"] for tool in tools if tool["name"] not in {"read", "grep", "find", "ls"}]}
+    evidence["observations"] = {"answer": answer, "read_paths": [item["path"] for item in reads], "business_tools": [tool["name"] for tool in tools if tool["name"] != "read"]}
 
 
 def scenario_c2(http, evidence: dict) -> None:
