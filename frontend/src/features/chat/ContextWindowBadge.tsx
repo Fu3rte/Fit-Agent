@@ -32,6 +32,12 @@ const formatCompactTokens = (value: number): string => {
   return `${m.toFixed(1).replace(/\.0$/, "")}M`;
 };
 
+export const formatCacheHitRate = (usage: UsageSummaryWire): string => {
+  const read = nonNegativeFinite(usage.cache_read);
+  const totalInput = nonNegativeFinite(usage.input) + read + nonNegativeFinite(usage.cache_write);
+  return `${totalInput > 0 ? ((read / totalInput) * 100).toFixed(1) : "0.0"}%`;
+};
+
 export const ContextWindowBadge = ({
   instructionsAndToolsTokens,
   conversationTokens,
@@ -173,6 +179,10 @@ export const ContextWindowBadge = ({
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-muted-foreground">缓存写入</span>
                   <span className="text-foreground">{formatCompactTokens(usage.cache_write)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">缓存命中率</span>
+                  <span className="text-foreground">{formatCacheHitRate(usage)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-foreground font-medium">总 Token</span>
