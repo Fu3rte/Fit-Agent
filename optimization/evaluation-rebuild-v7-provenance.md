@@ -28,3 +28,11 @@
 检索语料、查询、qrels 与全部附件继承自 rebuild-v6（附件字节一致，JSONL 按解析后的记录一致），共 40 个场景，沿用 rebuild-v3 至 v6 的场景类别配额。v7 `manifest.files` 的文件 sha256 绑定 LF 规范化字节（与 git blob 一致），继承一致性按解析后的 JSON 内容核对。各场景保留 `reviewer="Worker"`、`reviewer_type="assistant"`，决定引用统一为 `optimization/evaluation-rebuild-v7-provenance.md#授权与审阅`。
 
 所有场景摘要由 `evaluation.dataset.scenario_digest` 重算，发布摘要由 `evaluation.dataset.release_digest` 计算。
+
+## 画像五键非空原地更新（2026-11，用户拍板 1B）
+
+经用户拍板选择 1B，放弃 rebuild-v7 目录字节冻结约定，原地更新 rebuild-v7（不派生 v8），`rebuild-v7` 仍为当前唯一执行版本，原「v7 冻结」约定自本次原地更新起以新字节为准：
+
+- `$defs/profile` 的 `goal`、`experience` 收紧为 `type: string`（保留 `minLength: 1`，补 `pattern: "\\S"` 拒绝纯空白），`gender` 收紧为 `type: string, enum: ["male", "female"]`；五键仍全部必填，`additionalProperties: false` 不变；`initial_state.profile` 整体仍可为 `null`。
+- `scenarios.jsonl` 中 39 个非空初始画像的 `gender` 由 `null` 补为合成值 `"male"`（仅作合成测试初始状态，非真实用户事实），其余字段不变；`s-profile-update-01` 的空画像 `null` 保持 `null`。
+- 重算全部场景的 `review.content_sha256`、`manifest.files.scenarios.sha256`、`manifest.schemas.defs.sha256` 与 `manifest.release.content_sha256`；`reviewer`、`reviewer_type`、`decision_ref`、`status` 保持原值不变。`scenarios.schema.json` 仅 `$ref` 引用 `defs.schema.json`，未改动。

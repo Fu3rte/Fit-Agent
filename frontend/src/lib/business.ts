@@ -110,9 +110,9 @@ export function parseProfileContent(value: unknown): ProfileContentWire {
   const content: Partial<ProfileContentWire> = {
     height_cm: requirePositiveNumber(r.height_cm, "height_cm"),
     body_weight_kg: requirePositiveNumber(r.body_weight_kg, "body_weight_kg"),
-    gender: nullable(r.gender, (v) => requireEnum(v, GENDERS, "gender"), "gender"),
+    gender: requireEnum(r.gender, GENDERS, "gender"),
   };
-  for (const k of TEXT_KEYS) content[k] = nullableNonBlank(r[k], k);
+  for (const k of TEXT_KEYS) content[k] = requireNonBlank(r[k], k);
   return content as ProfileContentWire;
 }
 
@@ -127,7 +127,6 @@ export function parseProfileResponse(body: unknown): ProfileResponseWire {
 function profileProposalFields(r: Record<string, unknown>, field: string): ProfileProposalArgumentsWire {
   const base_profile_version = nullable(r.base_profile_version, requirePositiveInt, "base_profile_version");
   const payload = parseProfileContent(r.payload);
-  if (base_profile_version === null && Object.values(payload).every((x) => x === null)) fail(`${field} 首次建档缺少任何已知信息。`);
   return { profile_id: requireTargetProfile(r.profile_id, `${field} 画像`), base_profile_version, payload };
 }
 

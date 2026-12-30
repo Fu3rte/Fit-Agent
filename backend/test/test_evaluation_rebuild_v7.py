@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import jsonlines
 import pytest
+from pydantic import ValidationError
 
 from app.domain.business.models import ProfileContent
 from evaluation import decision_feedback as df
@@ -112,7 +113,7 @@ def test_rebuild_v7_profile_schema_is_five_keys(dataset):
         non_null += 1
         assert set(profile) == PROFILE_KEYS
         assert (profile["height_cm"], profile["body_weight_kg"]) == (170, 70)
-        assert profile["gender"] is None
+        assert profile["gender"] == "male"
         ProfileContent.model_validate(profile)
         for mutate in (
             lambda p: p.update({"body_weight_measured_on": None}),
@@ -123,6 +124,24 @@ def test_rebuild_v7_profile_schema_is_five_keys(dataset):
             mutate(invalid["initial_state"]["profile"])
             assert not validator.is_valid(invalid)
     assert non_null > 0
+
+
+def test_rebuild_v7_profile_five_values_non_null(dataset):
+    schemas, registry = _load_schemas("rebuild-v7")
+    validator = _validator(schemas["scenarios"], registry)
+    base = next(s for s in dataset.scenarios if s["initial_state"]["profile"] is not None)
+    for key in ("goal", "experience", "gender"):
+        invalid = copy.deepcopy(base)
+        invalid["initial_state"]["profile"][key] = None
+        assert not validator.is_valid(invalid)
+        with pytest.raises(ValidationError):
+            ProfileContent.model_validate(invalid["initial_state"]["profile"])
+    for key, value in (("goal", ""), ("experience", "  "), ("gender", "unknown")):
+        invalid = copy.deepcopy(base)
+        invalid["initial_state"]["profile"][key] = value
+        assert not validator.is_valid(invalid)
+        with pytest.raises(ValidationError):
+            ProfileContent.model_validate(invalid["initial_state"]["profile"])
 
 
 def test_rebuild_v7_review_hashes_and_delegated_provenance(dataset):

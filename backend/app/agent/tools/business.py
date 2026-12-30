@@ -35,7 +35,7 @@ GET_PENDING_PROPOSAL_DESCRIPTION = "按 business_kind（profile/plan/workout）�
 CANCEL_PENDING_PROPOSAL_DESCRIPTION = "按 business_kind（profile/plan/workout）与真实 proposal_id 使当前会话、当前路径且已展示的 pending 快照失效；成功返回 status=invalidated，不影响已保存数据及其他提案。"
 
 GET_PROFILE_DESCRIPTION = "读取已保存的个人画像，返回 version 与 content；未建档时均为 null。"
-PREPARE_PROFILE_UPDATE_DESCRIPTION = "创建完整五键画像（goal/experience/gender/height_cm/body_weight_kg）的待确认快照（不保存）。profile_id 固定为 1，base_profile_version 取 get_profile 返回值（未建档为 null）；height_cm/body_weight_kg 为有限正数，gender 为 male/female 或 null。"
+PREPARE_PROFILE_UPDATE_DESCRIPTION = "创建完整五键画像（goal/experience/gender/height_cm/body_weight_kg）的待确认快照（不保存）。profile_id 固定为 1，base_profile_version 取 get_profile 返回值（未建档为 null）；五键全部必填非 null，goal/experience 非空字符串，height_cm/body_weight_kg 有限正数，gender 为 male/female，缺失先向用户收集不得编造。"
 GET_PROFILE_UPDATE_STATUS_DESCRIPTION = "按原 proposal_id 只读核对画像快照状态（pending/processing/saved/invalidated/conflicted），仅 saved 返回完整固定结果。"
 
 

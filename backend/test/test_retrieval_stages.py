@@ -148,11 +148,11 @@ def test_lookup_ignores_saved_restrictions_but_generation_applies_them():
     equipment = sorted(catalog.equipment)[0]
     forbidden = sorted(catalog.exercise_ids)[0]
     profile = ProfileContent(
-        goal=None,
-        experience=None,
+        goal="增肌",
+        experience="新手",
         height_cm=175,
         body_weight_kg=70,
-        gender=None,
+        gender="male",
     )
     # 5-key ProfileContent carries no retrieval restrictions even in generation mode.
     gen_from_profile = evaluate_search_conditions(

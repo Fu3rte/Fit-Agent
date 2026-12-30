@@ -137,8 +137,8 @@ ZERO_USAGE = Usage(input=0, output=0, cache_read=0, cache_write=0, total_tokens=
 NOW = 1_760_000_000_000
 
 
-def _profile(goal="增肌", experience=None):
-    return ProfileContent(height_cm=170, body_weight_kg=70, goal=goal, experience=experience, gender=None)
+def _profile(goal="增肌", experience="新手"):
+    return ProfileContent(height_cm=170, body_weight_kg=70, goal=goal, experience=experience, gender="male")
 
 
 def _msg_entry(sid, eid, parent_id, run_id, msg, stamp):
@@ -251,7 +251,18 @@ async def test_initial_state_rejects_empty_profile_and_accepts_missing(dataset, 
         await runtime.service.create_session_result(sid, "empty")
         with pytest.raises(ValidationError) as error:
             await _seed_initial_state(runtime, state, NOW)
-        assert {item["loc"] for item in error.value.errors()} == {("height_cm",), ("body_weight_kg",), ("gender",)}
+        assert {item["loc"] for item in error.value.errors()} == {("goal",), ("experience",), ("height_cm",), ("body_weight_kg",), ("gender",)}
+        assert (await read_business_projection(runtime.business_repository, [sid])).profile is None
+
+    nr = root / "nulls"
+    nr.mkdir()
+    state["profile"] = {"goal": None, "experience": None, "height_cm": 170.0, "body_weight_kg": 70.0, "gender": None}
+    async with open_runtime(nr) as runtime:
+        sid = str(uuid4())
+        await runtime.service.create_session_result(sid, "nulls")
+        with pytest.raises(ValidationError) as error:
+            await _seed_initial_state(runtime, state, NOW)
+        assert {item["loc"] for item in error.value.errors()} == {("goal",), ("experience",), ("gender",)}
         assert (await read_business_projection(runtime.business_repository, [sid])).profile is None
 
 

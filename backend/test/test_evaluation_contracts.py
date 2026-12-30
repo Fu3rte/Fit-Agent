@@ -60,11 +60,11 @@ CONFIRMATION_ID = "77777777-7777-4777-8777-777777777777"
 
 def profile_content(**overrides):
     values = {
-        "goal": None,
-        "experience": None,
+        "goal": "增肌",
+        "experience": "新手",
         "height_cm": 175.0,
         "body_weight_kg": 70.0,
-        "gender": None,
+        "gender": "male",
     }
     values.update(overrides)
     return ProfileContent(**values)
@@ -433,7 +433,7 @@ def test_search_response_evidence_requires_exact_correspondence():
         )
 
 
-def test_missing_record_and_measurements_only_profile_are_distinct():
+def test_missing_record_and_saved_profile_are_distinct():
     missing = SavedBusinessData()
     saved = SavedBusinessData(profile=profile_record())
     assert missing.profile is None

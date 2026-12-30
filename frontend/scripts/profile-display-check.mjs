@@ -33,14 +33,11 @@ const content = makeProfile({
 assert.deepEqual(fieldsOf(content).map((item) => textOf(item.title)), LABELS, "画像字段集合与顺序固定为五");
 for (const [label, value] of [
   ["训练目标", "增肌"], ["训练经验", "力量训练新手"],
-  ["身高", "175.5 cm"], ["体重", "70.25 kg"], ["性别", "未知"],
+  ["身高", "175.5 cm"], ["体重", "70.25 kg"], ["性别", "男性"],
 ])
   assert.equal(fieldValue(content, label), value, `${label} 未展示取值`);
 
-assert.equal(fieldValue({ ...content, experience: null }, "训练经验"), "未知");
-assert.equal(fieldValue({ ...content, gender: "male" }, "性别"), "男性");
 assert.equal(fieldValue({ ...content, gender: "female" }, "性别"), "女性");
-assert.equal(fieldValue({ ...content, gender: null }, "性别"), "未知");
 assert.ok(renderToStaticMarkup(createElement(ProfileFields, { content })).length > 0, "真实组件完成 SSR 渲染");
 
 const source = (p) => readFileSync(new URL(p, import.meta.url), "utf8");

@@ -400,18 +400,14 @@
       "additionalProperties": false,
       "properties": {
         "goal": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "minLength": 1
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
         },
         "experience": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "minLength": 1
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
         },
         "height_cm": {
           "type": "number",
@@ -422,17 +418,10 @@
           "exclusiveMinimum": 0
         },
         "gender": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "male",
-                "female"
-              ]
-            },
-            {
-              "type": "null"
-            }
+          "type": "string",
+          "enum": [
+            "male",
+            "female"
           ]
         }
       }

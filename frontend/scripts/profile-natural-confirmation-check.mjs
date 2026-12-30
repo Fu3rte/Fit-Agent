@@ -18,8 +18,18 @@ for (const key of ["height_cm", "body_weight_kg"]) {
 for (const key of ["height_cm", "body_weight_kg"])
   for (const invalid of [null, true, "70", 0, -1, NaN, Infinity, -Infinity])
     assert.throws(() => parseProfileContent({ ...payload, [key]: invalid }), `${key} 非法值须拒绝`);
+for (const key of ["goal", "experience"]) {
+  const missing = { ...payload };
+  delete missing[key];
+  assert.throws(() => parseProfileContent(missing), `${key} 缺失须拒绝`);
+  for (const invalid of [null, "", "   ", 1])
+    assert.throws(() => parseProfileContent({ ...payload, [key]: invalid }), `${key} 非法值须拒绝`);
+}
+for (const invalid of [null, "unknown", "", "other"])
+  assert.throws(() => parseProfileContent({ ...payload, gender: invalid }), `gender 非法值须拒绝`);
 assert.throws(() => parseProfileContent({ ...payload, extra: 1 }));
 assert.throws(() => parseProfileProposalArguments({ profile_id: 1, base_profile_version: null, payload: { ...payload, height_cm: null } }));
+assert.deepEqual(parseProfileProposalArguments({ profile_id: 1, base_profile_version: null, payload }), { profile_id: 1, base_profile_version: null, payload });
 
 const prepareArguments = { profile_id: 1, base_profile_version: 2, payload };
 const prepared = JSON.stringify({ proposal_id: proposalId, profile_id: 1, base_profile_version: 2, payload });

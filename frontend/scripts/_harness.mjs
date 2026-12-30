@@ -102,10 +102,10 @@ export function createRouteFetch(onReset) {
 
 export const makeProfile = (overrides = {}) => ({
   goal: "增肌",
-  experience: null,
+  experience: "训练一年",
   height_cm: 175,
   body_weight_kg: 70,
-  gender: null,
+  gender: "male",
   ...overrides,
 });
 

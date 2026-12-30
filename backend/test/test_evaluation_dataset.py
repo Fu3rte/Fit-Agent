@@ -645,6 +645,12 @@ def test_no_saved_state_rejects_existing_records(tmp_path):
     scenarios[0]["initial_state"]["profile"] = {
         "goal": "增肌",
         "experience": "新手",
+        "environment": None,
+        "availability": None,
+        "health_notes": None,
+        "movement_restrictions": None,
+        "unavailable_equipment": None,
+        "forbidden_exercise_ids": None,
     }
     write_rows(version_dir, "scenarios", scenarios)
     with pytest.raises(DatasetError, match="已保存记录"):

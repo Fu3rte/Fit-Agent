@@ -13,7 +13,6 @@ from pydantic import (
 )
 
 PROFILE_TEXT_FIELDS = ("goal", "experience")
-PROFILE_FIELDS = PROFILE_TEXT_FIELDS + ("height_cm", "body_weight_kg", "gender")
 LEGACY_PROFILE_KEYS = frozenset({
     "environment",
     "availability",
@@ -124,14 +123,12 @@ def _strip_legacy_profile_dict(value: Any) -> Any:
     return {k: v for k, v in value.items() if k not in LEGACY_PROFILE_KEYS}
 
 class ProfileContent(BusinessModel):
-    goal: str | None
-    experience: str | None
+    goal: str
+    experience: str
     height_cm: float = Field(gt=0)
     body_weight_kg: float = Field(gt=0)
-    gender: Gender | None
+    gender: Gender
     _validate_text = field_validator(*PROFILE_TEXT_FIELDS)(_nonblank_text)
-    def is_empty(self) -> bool:
-        return all(getattr(self, name) is None for name in PROFILE_FIELDS)
 class ProfileRecord(BusinessModel):
     version: int
     content: ProfileContent

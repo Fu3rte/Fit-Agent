@@ -1710,11 +1710,14 @@ export interface components {
             /** Body Weight Kg */
             body_weight_kg: number;
             /** Experience */
-            experience: string | null;
-            /** Gender */
-            gender: ("male" | "female") | null;
+            experience: string;
+            /**
+             * Gender
+             * @enum {string}
+             */
+            gender: "male" | "female";
             /** Goal */
-            goal: string | null;
+            goal: string;
             /** Height Cm */
             height_cm: number;
         };

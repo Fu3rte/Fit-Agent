@@ -1,8 +1,10 @@
+import json
+
 import pytest
 from pydantic import ValidationError
 
 from app.agent.prompts import SYSTEM_PROMPT
-from app.agent.tools.business import profile_tool_declarations
+from app.agent.tools.business import PREPARE_PROFILE_UPDATE_DESCRIPTION, profile_tool_declarations
 from app.application.business.plans import PlanService
 from app.application.business.profile import validate_content
 from app.domain.business.errors import (
@@ -20,10 +22,43 @@ from app.domain.business.models import (
 )
 
 PROFILE = {
-    "goal": None, "experience": None,
+    "goal": "增肌", "experience": "新手",
     "height_cm": 175.5, "body_weight_kg": 70.25,
-    "gender": None,
+    "gender": "male",
 }
+
+
+@pytest.mark.parametrize("field", ["goal", "experience", "gender"])
+def test_profile_text_and_gender_reject_null(field):
+    with pytest.raises(InvalidBusinessPayload) as caught:
+        validate_content(ProfileContent, {**PROFILE, field: None})
+    assert any(error.path == f"/payload/{field}" for error in caught.value.errors)
+
+
+@pytest.mark.parametrize("field", ["goal", "experience"])
+@pytest.mark.parametrize("value", ["", "   "])
+def test_profile_text_rejects_blank(field, value):
+    with pytest.raises(InvalidBusinessPayload) as caught:
+        validate_content(ProfileContent, {**PROFILE, field: value})
+    assert any(error.path == f"/payload/{field}" for error in caught.value.errors)
+
+
+@pytest.mark.parametrize("value", ["unknown"])
+def test_gender_rejects_invalid_enum(value):
+    with pytest.raises(InvalidBusinessPayload) as caught:
+        validate_content(ProfileContent, {**PROFILE, "gender": value})
+    assert any(error.path == "/payload/gender" for error in caught.value.errors)
+
+
+def test_profile_five_required_schema_and_prompt_contract():
+    prepare = next(d for d in profile_tool_declarations() if d.name == "prepare_profile_update")
+    props = prepare.parameters["properties"]["payload"]["properties"]
+    for field in ("goal", "experience", "gender"):
+        assert props[field].get("type") == "string"
+        assert '"null"' not in json.dumps(props[field])
+    for text in (SYSTEM_PROMPT, prepare.description, PREPARE_PROFILE_UPDATE_DESCRIPTION):
+        assert "gender 取 male/female 或 null" not in text
+        assert "gender 为 male/female 或 null" not in text
 
 
 @pytest.mark.parametrize("field", ["height_cm", "body_weight_kg"])

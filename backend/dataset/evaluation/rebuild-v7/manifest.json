@@ -22,7 +22,7 @@
   "schemas": {
     "defs": {
       "path": "backend/dataset/evaluation/schemas/rebuild-v7/defs.schema.json",
-      "sha256": "34d8e8634f1054da3d5d6b60c3ad251e88ff6d82efa9de16951fd5f832bb7900"
+      "sha256": "8dd555591f97913c211854b55cbf0975a26e3c17fa1fa47aa1fe11bc1fddfe6f"
     },
     "manifest": {
       "path": "backend/dataset/evaluation/schemas/rebuild-v7/manifest.schema.json",
@@ -60,7 +60,7 @@
     },
     "scenarios": {
       "path": "scenarios.jsonl",
-      "sha256": "6454055fbc8a8a02af65a5148cc5fd7ff23dd46f1d9243bb3e0b98484218331b"
+      "sha256": "3f4f41d644d0f10f770146090fbe216f3949bf5810d99294ac5193a3d291f9dc"
     }
   },
   "assets": [
@@ -143,6 +143,6 @@
     "reviewed_at": "2026-11-18T00:00:00Z",
     "comment": "用户授权派生 rebuild-v7，Worker 审阅",
     "decision_ref": "optimization/evaluation-rebuild-v7-provenance.md#授权与审阅",
-    "content_sha256": "044eeac7723cc40333946ef3a41b7b91e79f899818fc20d22a33bff1d6249651"
+    "content_sha256": "ac4248b21b629a00a75f1ce99d42eab489e6092a7ad9f8c699f84083eebe3940"
   }
 }

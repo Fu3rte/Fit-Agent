@@ -72,11 +72,11 @@ def _prepare(tool_name: str, args: dict[str, Any]) -> T.PreparedToolCall | T.Fin
 
 def _profile_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
-        "goal": None,
-        "experience": None,
+        "goal": "增肌",
+        "experience": "新手",
         "height_cm": 175.0,
         "body_weight_kg": 70.0,
-        "gender": None,
+        "gender": "male",
     }
     payload.update(overrides)
     return payload

@@ -279,7 +279,7 @@ PendingProposal: TypeAlias = Annotated[ProfilePendingProposal | PlanPendingPropo
 SaveRecord: TypeAlias = ProfileSaveRecord | PlanSaveRecord | WorkoutSaveRecord
 
 class SavedBusinessData(EvaluationContract):
-    profile: ProfileRecord | None = Field(default=None, description="null 表示记录不存在；非 null 且 content 全为空表示记录存在但内容为空。")
+    profile: ProfileRecord | None = Field(default=None, description="null 表示记录不存在；非 null 表示记录存在且 content 五项字段完整非空。")
     plans: list[PlanRecord] = Field(default_factory=list)
     workouts: list[WorkoutRecord] = Field(default_factory=list)
     save_records: list[SaveRecord] = Field(default_factory=list)

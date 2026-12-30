@@ -10,14 +10,14 @@ export default function ProfileFields({ content }: { content: ProfileContentWire
   const numFields = [
     ["身高", `${content.height_cm} cm`],
     ["体重", `${content.body_weight_kg} kg`],
-    ["性别", content.gender === "male" ? "男性" : content.gender === "female" ? "女性" : "未知"],
+    ["性别", content.gender === "male" ? "男性" : "女性"],
   ] as const;
   return (
     <div className="grid gap-x-6 gap-y-4 @sm:grid-cols-2">
       {TEXT_FIELDS.map(([key, label]) => (
         <Field key={key} className="gap-2">
           <FieldTitle>{label}</FieldTitle>
-          <p className="text-sm whitespace-pre-wrap">{content[key] ?? "未知"}</p>
+          <p className="text-sm whitespace-pre-wrap">{content[key]}</p>
         </Field>
       ))}
       {numFields.map(([label, value]) => (

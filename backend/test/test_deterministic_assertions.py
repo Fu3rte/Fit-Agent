@@ -114,7 +114,7 @@ def link(event_id="e01", checkpoint_id="cp1", scenario_id="s-test-01", run_id="r
 
 
 def profile(**overrides):
-    values = {"goal": "增肌", "experience": "新手", "height_cm": 175.0, "body_weight_kg": 70.0, "gender": None}
+    values = {"goal": "增肌", "experience": "新手", "height_cm": 175.0, "body_weight_kg": 70.0, "gender": "male"}
     values.update(overrides)
     return ProfileContent(**values)
 
@@ -563,9 +563,9 @@ def test_ranking_rejects_duplicate_sources():
         evidence(context_evidence=[c1, c3], tool_results=[t1, t3], rankings=[r1, r3])
 
 
-def test_no_saved_state_distinguishes_missing_and_measurements_only_profile():
+def test_no_saved_state_distinguishes_missing_and_saved_profile():
     assert evaluate_assertion(definition("no_saved_state", business_kind="profile"), evidence(after=projection())).passed
-    meas = profile(goal=None, experience=None)
+    meas = profile()
     saved = evaluate_assertion(definition("no_saved_state", business_kind="profile"), evidence(after=projection(profile_value=profile_record(content=meas))))
     assert not saved.passed and "profile.version=1" in saved.evidence
     assert not evaluate_assertion(definition("no_saved_state", business_kind="plan"), evidence(after=projection(plans=[plan_record()]))).passed
