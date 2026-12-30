@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import PlanExportMenu from "@/features/plans/PlanExportMenu";
 import PlanFields from "@/features/plans/PlanFields";
 import { getCurrentPlan, getPlan, listPlans } from "@/lib/api";
 import { PLAN_QUERY_KEY } from "@/lib/query";
@@ -19,12 +20,25 @@ export default function PlansPage() {
     enabled: openedPlanId !== null,
   });
   const openedRecord = versions.data?.find((r) => r.id === openedPlanId) ?? opened.data;
+  const currentCreatedAt =
+    current.data !== undefined && current.data.id !== null
+      ? (versions.data?.find((r) => r.id === current.data.id)?.created_at ?? null)
+      : null;
 
   return (
     <div className="h-full overflow-y-auto overscroll-contain">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-6 py-10">
         <Card>
-          <CardHeader><CardTitle>当前计划</CardTitle></CardHeader>
+          <CardHeader className="flex-row items-center justify-between gap-4">
+            <CardTitle>当前计划</CardTitle>
+            {current.data !== undefined && current.data.id !== null && current.data.content !== null && (
+              <PlanExportMenu
+                planId={current.data.id}
+                createdAt={currentCreatedAt}
+                content={current.data.content}
+              />
+            )}
+          </CardHeader>
           <CardContent className="flex flex-col gap-4" aria-busy={current.isFetching}>
             {current.isError && <p role="alert" className="text-sm text-destructive">{current.error.message}</p>}
             {current.data !== undefined && (current.data.id === null || current.data.content === null

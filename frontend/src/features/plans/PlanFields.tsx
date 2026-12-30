@@ -8,7 +8,7 @@ import { WORKOUT_LOAD_CONVENTION_LABELS } from "@/lib/business";
 import type { PlanContentWire, PlanExerciseWire } from "@/lib/contract";
 import { EXERCISE_EQUIPMENT_QUERY_KEY } from "@/lib/query";
 
-function exerciseParameters(ex: PlanExerciseWire, equipment: Readonly<Record<string, string>>): string[] {
+export function exerciseParameters(ex: PlanExerciseWire, equipment: Readonly<Record<string, string>>): string[] {
   const parts: string[] = [];
   const { sets, reps, duration_seconds: dur, weight_kg: wt, load_convention: lc, exercise_id: id } = ex;
   if (reps !== null) parts.push(sets === null ? `${reps}次` : `${sets}×${reps}`);
