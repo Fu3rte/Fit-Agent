@@ -386,7 +386,7 @@ export function parsePendingProposalReference(v: unknown): PendingProposalRefere
 }
 
 export const ATTACHMENT_TOTAL_BYTES = 100_000;
-const ATTACHMENT_EXTENSIONS = ["md", "txt"] as const;
+const ATTACHMENT_EXTENSIONS = ["md", "txt", "html", "json"] as const;
 
 export function hasAttachmentExtension(fileName: string): boolean {
   const at = fileName.lastIndexOf(".");

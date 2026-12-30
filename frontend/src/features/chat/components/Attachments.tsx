@@ -70,7 +70,7 @@ export function AttachmentPicker({ onPick, disabled }: { onPick: (files: File[])
         onClick={() => input.current?.click()} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground">
         <Paperclip aria-hidden className="h-4 w-4" />
       </Button>
-      <input ref={input} type="file" multiple accept=".md,.txt,text/markdown,text/plain" className="hidden"
+      <input ref={input} type="file" multiple accept=".md,.txt,.html,.json,text/markdown,text/plain,text/html,application/json" className="hidden"
         onChange={(e) => { onPick(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
     </>
   );

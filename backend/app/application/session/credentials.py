@@ -1,6 +1,7 @@
 import base64
 from collections.abc import Sequence
 
+from app.application.session.attachment_normalize import decode_attachment_bytes
 from app.domain.session.attachments import AttachmentUpload
 from app.domain.session.errors import CredentialDetected
 
@@ -46,4 +47,6 @@ def reject_request_credentials(request: object, credentials: Sequence[str]) -> N
     reject_credentials(request.model_dump(exclude_unset=True), credentials)
     for item in getattr(request, "attachments", []):
         if isinstance(item, AttachmentUpload):
-            reject_credentials({"file_name": item.file_name, "text": base64.b64decode(item.data_base64, validate=True).decode("utf-8", errors="strict")}, credentials)
+            raw = base64.b64decode(item.data_base64, validate=True)
+            decoded = decode_attachment_bytes(raw, item.file_name)
+            reject_credentials({"file_name": item.file_name, "text": decoded}, credentials)

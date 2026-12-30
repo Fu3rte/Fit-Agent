@@ -106,7 +106,7 @@ async def test_schema_v17_fresh_and_v16_migration(tmp_path: Path):
     try:
         conn = fresh_db.connection
         cur = await conn.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 17
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 18
         await cur.close()
 
         cur = await conn.execute("SELECT name, type, strict FROM pragma_table_list")
@@ -147,7 +147,7 @@ async def test_schema_v17_fresh_and_v16_migration(tmp_path: Path):
     migrated = await open_database(v16_path)
     try:
         cur = await migrated.connection.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == 17
+        assert (await cur.fetchone())[0] == 18
         await cur.close()
         await _verify_schema(migrated.connection)
     finally:

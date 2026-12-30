@@ -9,11 +9,6 @@ function bytesToBase64(bytes: Uint8Array): string {
   for (let at = 0; at < bytes.length; at += BINARY_CHUNK) binary += String.fromCharCode(...bytes.subarray(at, Math.min(at + BINARY_CHUNK, bytes.length)));
   return btoa(binary);
 }
-function requireUtf8(bytes: Uint8Array, fileName: string): void {
-  try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-  catch { throw new Error(`${fileName} 不是 UTF-8 编码的文本。`); }
-}
-
 const attachmentBytes = (drafts: readonly AttachmentDraft[]): number => drafts.reduce((total, item) => total + item.size_bytes, 0);
 
 export async function readAttachmentFiles(files: readonly File[]): Promise<AttachmentDraft[]> {
@@ -21,7 +16,7 @@ export async function readAttachmentFiles(files: readonly File[]): Promise<Attac
   let batchBytes = 0;
   for (const file of files) {
     const fileName = requireAttachmentName(file.name, "文件名");
-    if (!hasAttachmentExtension(fileName)) throw new Error(`${fileName} 仅支持 .md 与 .txt 文件。`);
+    if (!hasAttachmentExtension(fileName)) throw new Error(`${fileName} 仅支持 .md、.txt、.html、.json 文件。`);
     names.push(fileName); batchBytes += file.size;
   }
   if (batchBytes > ATTACHMENT_TOTAL_BYTES) throw new Error(`附件合计 ${batchBytes} 字节，超过 ${ATTACHMENT_TOTAL_BYTES} 字节上限。`);
@@ -29,7 +24,6 @@ export async function readAttachmentFiles(files: readonly File[]): Promise<Attac
   for (let at = 0; at < files.length; at += 1) {
     const fileName = names[at];
     const bytes = new Uint8Array(await files[at].arrayBuffer());
-    requireUtf8(bytes, fileName);
     const attachment_id = crypto.randomUUID();
     prepared.push({ attachment_id, file_name: fileName, size_bytes: bytes.length, input: { kind: "upload", attachment_id, file_name: fileName, data_base64: bytesToBase64(bytes) } });
   }

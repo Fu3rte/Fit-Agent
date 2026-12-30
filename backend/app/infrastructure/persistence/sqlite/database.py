@@ -13,10 +13,10 @@ from app.domain.business.errors import CommitVetoed
 
 T = TypeVar("T")
 CommitVeto = Callable[[], bool]
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 _MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 _MIGRATIONS: dict[int, Path] = {int(p.name.split("_", 1)[0]): p for p in sorted(_MIGRATIONS_DIR.glob("*.sql"))}
-_FOREIGN_KEY_REBUILDS = frozenset({10, 11, 14})
+_FOREIGN_KEY_REBUILDS = frozenset({10, 11, 14, 18})
 _FTS5_SHADOW_SUFFIXES = ("_data", "_idx", "_content", "_docsize", "_config")
 
 def _is_fts5_virtual_sql(sql: str | None) -> bool:
@@ -263,9 +263,13 @@ async def _verify_schema(connection: aiosqlite.Connection) -> None:
         actual = {r[0] for r in await _fetch(connection, "SELECT name FROM sqlite_master WHERE type = ? ORDER BY name", (kind,))}
         if not expected <= actual:
             raise RuntimeError(f"{label}：{sorted(expected - actual)}")
-    ref = sqlite3.connect(":memory:")
+    ref = sqlite3.connect(":memory:", isolation_level=None)
     try:
+        ref.execute("PRAGMA foreign_keys = OFF")
         ref.executescript(_MIGRATIONS[9].read_text(encoding="utf-8"))
+        ref.execute("PRAGMA legacy_alter_table = ON")
+        ref.executescript(_MIGRATIONS[18].read_text(encoding="utf-8"))
+        ref.execute("PRAGMA legacy_alter_table = OFF")
         expected_att = ref.execute("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name").fetchall()
     finally:
         ref.close()

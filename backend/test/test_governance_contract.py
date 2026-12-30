@@ -502,6 +502,7 @@ def test_migration_registry_exposes_run_governance_versions() -> None:
     assert _MIGRATIONS[15].name == "015_run_stop_reason.sql"
     assert _MIGRATIONS[16].name == "016_run_stop_diagnostic.sql"
     assert _MIGRATIONS[17].name == "017_memory_wiki.sql"
+    assert _MIGRATIONS[18].name == "018_attachment_import_formats.sql"
 
 
 async def test_migration_v15_upgrade_keeps_stop_reason_and_adds_diagnostic(

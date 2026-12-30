@@ -5,8 +5,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.application.session.attachment_normalize import (
+    decode_attachment_bytes,
+    normalize_attachment,
+)
 from app.domain.session.attachments import (
     MAX_ATTACHMENT_BYTES,
+    STORAGE_EXTENSIONS,
     AttachmentError,
     AttachmentMetadata,
     AttachmentReference,
@@ -77,7 +82,8 @@ class AttachmentFiles:
         if len(set(ids)) != len(ids):
             raise AttachmentError("invalid_request", "附件 ID 不得重复")
         prepared: list[PreparedUpload | AttachmentMetadata] = []
-        total = 0
+        raw_total = 0
+        normalized_total = 0
         for item in items:
             meta = existing.get(item.attachment_id)
             if isinstance(item, AttachmentReference):
@@ -86,18 +92,28 @@ class AttachmentFiles:
                 if meta.attachment_id != item.attachment_id:
                     raise AttachmentError("internal_error", "引用元数据 ID 不一致")
                 self.read(sid, meta)
-                total += meta.size_bytes
+                raw_total += meta.size_bytes
+                normalized_total += meta.size_bytes
                 prepared.append(meta)
             else:
                 if meta is not None:
                     raise AttachmentError("attachment_conflict", "附件 ID 已被占用")
                 attachment_extension(item.file_name)
-                data = base64.b64decode(item.data_base64, validate=True)
-                self.check_credentials({"file_name": item.file_name, "text": data.decode("utf-8", errors="strict")})
-                total += len(data)
-                prepared.append(PreparedUpload(item.attachment_id, item.file_name, data))
-            if total > MAX_ATTACHMENT_BYTES:
+                raw = base64.b64decode(item.data_base64, validate=True)
+                raw_total += len(raw)
+                if raw_total > MAX_ATTACHMENT_BYTES:
+                    raise AttachmentError("attachment_size_exceeded", "附件原始字节总大小超过 100000")
+                decoded = decode_attachment_bytes(raw, item.file_name)
+                # Scan decoded content before format stripping so secrets in scripts/attrs are rejected.
+                self.check_credentials({"file_name": item.file_name, "text": decoded})
+                norm_text, norm_bytes = normalize_attachment(raw, item.file_name)
+                self.check_credentials({"file_name": item.file_name, "text": norm_text})
+                normalized_total += len(norm_bytes)
+                prepared.append(PreparedUpload(item.attachment_id, item.file_name, norm_bytes))
+            if raw_total > MAX_ATTACHMENT_BYTES:
                 raise AttachmentError("attachment_size_exceeded", "附件原始字节总大小超过 100000")
+            if normalized_total > MAX_ATTACHMENT_BYTES:
+                raise AttachmentError("attachment_size_exceeded", "附件规范化字节总大小超过 100000")
         return tuple(prepared)
 
     def remove_created(self, created: CreatedAttachment) -> None:
@@ -114,7 +130,7 @@ class AttachmentFiles:
         meta = AttachmentMetadata(attachment_id=upload.attachment_id, session_id=session_id, file_name=upload.file_name, size_bytes=len(upload.data), storage_ref=attachment_storage_ref(session_id, upload.attachment_id, upload.file_name), created_at=created_at)
         self.check_credentials({"file_name": upload.file_name, "text": upload.data.decode("utf-8", errors="strict")})
         path = self._path(meta.session_id, meta.attachment_id, meta.file_name)
-        for ext in (".md", ".txt"):
+        for ext in STORAGE_EXTENSIONS:
             cand = path.with_suffix(ext)
             self._check_path(cand)
             if cand.exists():

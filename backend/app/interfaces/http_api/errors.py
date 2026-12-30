@@ -49,7 +49,10 @@ _SESSION_ERROR_MAP = (
 def _json(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": {"code": code, "message": message}}, headers=NO_STORE)
 async def invalid_request(request: Request, error: RequestValidationError):
-    bad = any(i["type"] == "attachment_format_invalid" or (i["type"] == "value_error" and "attachments" in i["loc"] and i["loc"][-1] == "data_base64") for i in error.errors())
+    errs = error.errors()
+    if any(i["type"] == "attachment_size_exceeded" for i in errs):
+        return _json(413, "attachment_size_exceeded", "附件操作失败。")
+    bad = any(i["type"] == "attachment_format_invalid" or (i["type"] == "value_error" and "attachments" in i["loc"] and i["loc"][-1] == "data_base64") for i in errs)
     return _json(422, "attachment_format_invalid" if bad else "invalid_request", "请求字段不合法。")
 async def http_error(request: Request, error: HTTPException):
     return JSONResponse({"detail": error.detail}, error.status_code, headers={**NO_STORE, **(error.headers or {})})
