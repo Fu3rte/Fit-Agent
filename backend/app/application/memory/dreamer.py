@@ -21,7 +21,12 @@ from app.ai.messages import (
 )
 from app.ai.model_capabilities import resolve_model_spec
 from app.ai.stream import complete
-from app.ai.types import DREAMER_REASONING_EFFORT, ReasoningEffort, StreamOptions
+from app.ai.types import (
+    DEEP_DREAMER_REASONING_EFFORT,
+    LIGHT_DREAMER_REASONING_EFFORT,
+    ReasoningEffort,
+    StreamOptions,
+)
 from app.application.memory.store import MemoryStore
 from app.application.session.queries import SessionQueries
 from app.domain.business.models import BusinessModel
@@ -50,8 +55,9 @@ DREAMER_MAX_TURNS = 24
 DREAMER_SYSTEM_PROMPT = (
     "你是 Fit-Agent 的后台记忆整理 Agent（Dreaming Agent）。"
     "你的职责是从增量对话与 wake-time notes 中提炼长期有效、可引用的健身记忆（偏好/事实/约束/伤病/目标/习惯/摘要），"
-    "严格过滤一次性噪音，避免覆盖历史：变化必须用 dream_supersede_memory 建立新节点；"
-    "不再适用时 mark_stale 或 archive；纯粹垃圾或用户要求彻底清除时才使用 dream_delete_memory。"
+    "严格过滤噪音：一次性临时事件（如临时出差/酒店训练、单次放纵餐、玩笑话）以及第三方提及（如朋友/家人/同事的伤病或习惯，例“我朋友腰疼”）绝不得写入记忆 Wiki，须按 skip_noise 跳过。"
+    "避免覆盖历史：变化必须用 dream_supersede_memory 建立新节点；"
+    "不再适用时 mark_stale 或 archive；纯粹垃圾、误收录的一次性或第三方噪音，或用户要求彻底清除时，使用 dream_delete_memory（尤其在 deep 整理时主动检查并清理）。"
     "每次变更都要基于真实引用并给出简短 reason；需要时更新 dream_set_index（不超过 4096 字节）。"
 )
 
@@ -364,9 +370,15 @@ def _build_initial_prompt(ctx: DreamContext) -> str:
         "existing_topics_count": len(ctx.topics),
         "current_index": ctx.index_text,
     }
+    extra = (
+        "若发现误收录的一次性临时事件或第三方提及噪音，请用 dream_delete_memory 清理。\n"
+        if ctx.tier == "deep"
+        else ""
+    )
     return (
         f"请执行一次 {ctx.tier} 梦境整理。\n"
         f"{json.dumps(payload, ensure_ascii=False)}\n"
+        f"{extra}"
         "请先调用 dream_list_delta / dream_read_notes / dream_list_topics 查看素材，再按规则维护记忆并结束。"
     )
 
@@ -385,7 +397,11 @@ async def run_dream_llm(ctx: DreamContext, tools: dict[str, DreamTool]) -> Dream
         UserMessage(role="user", content=_build_initial_prompt(ctx), timestamp=now),
     ]
     total_input = total_output = total_reasoning = total_tokens = 0
-    efforts: tuple[ReasoningEffort | None, ...] = (DREAMER_REASONING_EFFORT, "low", None)
+    efforts: tuple[ReasoningEffort | None, ...] = (
+        (LIGHT_DREAMER_REASONING_EFFORT, None)
+        if ctx.tier == "light"
+        else (DEEP_DREAMER_REASONING_EFFORT, "low", None)
+    )
     effort_idx = 0
     for _ in range(DREAMER_MAX_TURNS):
         while True:

@@ -6,16 +6,26 @@ import httpx
 from fastapi import Depends, FastAPI
 
 from app.agent.tools.memory import bind_memory_tools, memory_tool_declarations
+from app.ai.messages import AssistantMessage, TextContent, Usage
+from app.ai.types import (
+    DEEP_DREAMER_REASONING_EFFORT,
+    DREAMER_REASONING_EFFORT,
+    LIGHT_DREAMER_REASONING_EFFORT,
+    ModelSpec,
+)
+from app.application.memory import dreamer as dreamer_mod
 from app.application.memory.dreamer import (
     DEEP_INTERVAL_MS,
     DEEP_LIGHT_RUN_THRESHOLD,
     DEEP_MUTATION_THRESHOLD,
+    DREAMER_SYSTEM_PROMPT,
     LIGHT_IDLE_MS,
     LIGHT_TURN_THRESHOLD,
     DreamContext,
     DreamRunnerResult,
     DreamService,
     DreamTool,
+    _build_initial_prompt,
 )
 from app.application.memory.scheduler import DreamScheduler
 from app.application.memory.store import MemoryStore
@@ -28,6 +38,7 @@ from app.infrastructure.persistence.sqlite.repository import SqliteSessionReposi
 from app.interfaces.http_api import errors
 from app.interfaces.http_api.routes import memory as memory_routes
 from app.interfaces.http_api.security import check_boundary
+from app.model_config import ModelConfig
 
 
 async def _setup(tmp_path: Path):
@@ -744,3 +755,58 @@ async def test_memory_http_routes_preview_detail_delete_and_dreams(tmp_path: Pat
             assert (await client.delete(f"/api/memory/{wid}")).status_code == 404
     finally:
         await db.close()
+
+
+async def test_dreamer_reasoning_effort_by_tier_and_noise_prompt(monkeypatch):
+    assert LIGHT_DREAMER_REASONING_EFFORT == "low"
+    assert DEEP_DREAMER_REASONING_EFFORT == "high"
+    assert DREAMER_REASONING_EFFORT == DEEP_DREAMER_REASONING_EFFORT
+
+    # Prompt explicitly enforces skip_noise for one-off events and third-party mentions,
+    # and deep cleanup of mistakenly captured noise.
+    assert "skip_noise" in DREAMER_SYSTEM_PROMPT
+    assert "出差" in DREAMER_SYSTEM_PROMPT and "放纵餐" in DREAMER_SYSTEM_PROMPT
+    assert "第三方" in DREAMER_SYSTEM_PROMPT and "我朋友腰疼" in DREAMER_SYSTEM_PROMPT
+    assert "dream_delete_memory" in DREAMER_SYSTEM_PROMPT
+
+    deep_init = _build_initial_prompt(DreamContext(run_id="r_d", tier="deep", trigger_reason="manual", session_id=None))
+    light_init = _build_initial_prompt(DreamContext(run_id="r_l", tier="light", trigger_reason="manual", session_id="s1"))
+    assert "dream_delete_memory" in deep_init
+    assert "dream_delete_memory" not in light_init
+
+    monkeypatch.setattr(
+        dreamer_mod,
+        "load_model_config",
+        lambda: ModelConfig(api="openai-completions", base_url="https://example.invalid/v1", model="m", provider="p", api_key="k"),
+    )
+    monkeypatch.setattr(
+        dreamer_mod,
+        "resolve_model_spec",
+        lambda cfg: ModelSpec(api=cfg.api, provider=cfg.provider, id=cfg.model, base_url=cfg.base_url, context_window=200000, max_tokens=8192),
+    )
+
+    seen: list[tuple[str, str | None]] = []
+    current_tier = ""
+
+    async def fake_complete(model, context, options):
+        seen.append((current_tier, options.get("reasoning_effort")))
+        usage = Usage(input=1, output=1, cache_read=0, cache_write=0, total_tokens=2)
+        return AssistantMessage(
+            role="assistant",
+            content=[TextContent(type="text", text="ok")],
+            api=model.api,
+            provider=model.provider,
+            model=model.id,
+            usage=usage,
+            stop_reason="stop",
+            timestamp=0,
+        )
+
+    monkeypatch.setattr(dreamer_mod, "complete", fake_complete)
+
+    current_tier = "light"
+    await dreamer_mod.run_dream_llm(DreamContext(run_id="r_light", tier="light", trigger_reason="test", session_id="s1"), {})
+    current_tier = "deep"
+    await dreamer_mod.run_dream_llm(DreamContext(run_id="r_deep", tier="deep", trigger_reason="test", session_id=None), {})
+
+    assert seen == [("light", "low"), ("deep", "high")]

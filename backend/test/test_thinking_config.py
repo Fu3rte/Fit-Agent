@@ -189,7 +189,7 @@ def test_dreamer_forwards_spec_max_tokens_and_falls_back_high_low_none_across_tu
             return M.AssistantMessage(role="assistant", content=[M.ToolCall(type="toolCall", id="t1", name="unknown_tool", arguments={})], api=model.api, provider=model.provider, model=model.id, usage=usage, stop_reason="toolUse", timestamp=0)
         return M.AssistantMessage(role="assistant", content=[M.TextContent(type="text", text="done")], api=model.api, provider=model.provider, model=model.id, usage=usage, stop_reason="stop", timestamp=0)
     monkeypatch.setattr(dreamer, "complete", fake_complete)
-    ctx = dreamer.DreamContext(run_id="r1", tier="light", trigger_reason="test", session_id="s1")
+    ctx = dreamer.DreamContext(run_id="r1", tier="deep", trigger_reason="test", session_id=None)
     asyncio.run(dreamer.run_dream_llm(ctx, {}))
     assert [c.get("reasoning_effort", "<OMITTED>") for c in calls] == [DREAMER_REASONING_EFFORT, "low", "<OMITTED>", "<OMITTED>"]
     assert all(c["max_tokens"] == 131072 for c in calls)
@@ -206,7 +206,7 @@ def test_dreamer_reraises_when_none_fallback_also_fails(monkeypatch):
     ctx = dreamer.DreamContext(run_id="r2", tier="light", trigger_reason="test", session_id="s1")
     with pytest.raises(RuntimeError, match="boom"):
         asyncio.run(dreamer.run_dream_llm(ctx, {}))
-    assert [c.get("reasoning_effort", "<OMITTED>") for c in calls] == ["high", "low", "<OMITTED>"]
+    assert [c.get("reasoning_effort", "<OMITTED>") for c in calls] == ["low", "<OMITTED>"]
     assert all(c["max_tokens"] == 8192 for c in calls)
 
 
