@@ -143,7 +143,7 @@ def test_draft_dataset_user_inputs_have_only_known_v7_catalog_ids():
     assert report.coverage["scenario_messages"] == len(dataset.scenarios) == 40
     assert report.coverage["event_messages"] == expected_events
     assert report.coverage["assets"] == len(dataset.assets) == 8
-    assert report.catalog_size == 1321
+    assert report.catalog_size == 1373
 
 
 def test_review_material_covers_approved_version():

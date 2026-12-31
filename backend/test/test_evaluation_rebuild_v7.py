@@ -81,7 +81,7 @@ def test_langfuse_cli_defaults_use_rebuild_v7(monkeypatch):
 def test_rebuild_v7_frozen_counts_and_quotas(dataset):
     assert dataset.version == "rebuild-v7"
     assert dataset.review["ready"] is True and dataset.review["issues"] == []
-    assert dataset.review["counts"] == {"corpus": 1321, "queries": 150, "qrels": 3679, "scenarios": 40, "assets": 8}
+    assert dataset.review["counts"] == {"corpus": 1373, "queries": 150, "qrels": 3666, "scenarios": 40, "assets": 8}
     assert dataset.review["quotas"]["scenario_categories"] == REBUILD_V3_SCENARIO_CATEGORIES
     assert dataset.manifest["quotas"]["scenario_categories"] == REBUILD_V3_SCENARIO_CATEGORIES
     assert scenario_baseline("rebuild-v7") == (40, REBUILD_V3_SCENARIO_CATEGORIES)

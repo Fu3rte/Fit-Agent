@@ -362,3 +362,102 @@ def test_environment_synonyms_default_to_bodyweight(env: str | None, expected: b
     else:
         assert len(evaluated.conditions.available_equipment) > 1
         assert "barbell" in evaluated.conditions.available_equipment
+
+
+def test_alias_expansion_monotonic_prior_and_no_dilution_property(tmp_path: Path):
+    corpus = ri.RetrievalCorpus.load()
+    db_path = tmp_path / "actions-fts-prop.db"
+    rf.ensure_fts_database(corpus, db_path)
+    mappings = rt.load_mappings()
+    engine = rf.FtsIndexEngine(db_path, mappings)
+    try:
+        # Property 1: canonicality prior is strictly monotonically increasing with alias_count (no cap cliff at 5).
+        counts = [0, 1, 2, 3, 5, 8, 12, 20]
+        priors = []
+        for n in counts:
+            engine._exact_meta["__probe__"] = ("标准动作", "canonical", tuple(f"a{i}" for i in range(n)), n)
+            priors.append(engine._boost_for_id("__probe__", "完全无关查询"))
+        assert all(priors[i] < priors[i + 1] for i in range(len(priors) - 1))
+
+        # Property 2: adding valid aliases to canonical 0025 must not demote it below shorter-aliased barbell press variants.
+        hits = engine.search_sync(
+            "健身房胸日只用杠铃的推类动作",
+            " AND a.equipment = ? AND a.body_part = ?",
+            ["barbell", "chest"],
+            limit=10,
+        )
+        assert hits and hits[0][0] == "0025"
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize(
+    ("query", "forbidden_tokens"),
+    [
+        ("健身房胸日只用杠铃的推类动作", {"只用", "用杠", "铃的", "的推", "推类", "类动"}),
+        ("仅用哑铃练肩的推举动作", {"仅用", "用哑", "肩的", "的推"}),
+        ("用壶铃做下肢动作", {"用壶"}),
+        ("跪姿用绳索把把手从肩后向下拉的三头动作", {"姿用", "用绳", "拉的", "的三"}),
+    ],
+)
+def test_cjk_boundary_particles_do_not_emit_spurious_bigrams_property(
+    tmp_path: Path, query: str, forbidden_tokens: set[str]
+):
+    corpus = ri.RetrievalCorpus.load()
+    db_path = tmp_path / "actions-fts-boundary.db"
+    rf.ensure_fts_database(corpus, db_path)
+    engine = rf.FtsIndexEngine(db_path, rt.load_mappings())
+    try:
+        _, relaxed, _ = engine._expand_query_tokens(rt.normalize(query), rf._split_segments(query))
+        assert forbidden_tokens.isdisjoint(set(relaxed))
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize(
+    ("query", "equipment", "body_part", "distractor_id", "expected_top_id"),
+    [
+        ("健身房胸日只用杠铃的推类动作", "barbell", "chest", "0458", "0025"),
+        ("用杠铃做推胸", "barbell", "chest", "0458", "0025"),
+    ],
+)
+def test_parenthetical_equipment_tag_cannot_hijack_top_rank_property(
+    tmp_path: Path,
+    query: str,
+    equipment: str,
+    body_part: str,
+    distractor_id: str,
+    expected_top_id: str,
+):
+    corpus = ri.RetrievalCorpus.load()
+    db_path = tmp_path / "actions-fts-hijack.db"
+    rf.ensure_fts_database(corpus, db_path)
+    engine = rf.FtsIndexEngine(db_path, rt.load_mappings())
+    try:
+        hits = engine.search_sync(
+            query,
+            " AND a.equipment = ? AND a.body_part = ?",
+            [equipment, body_part],
+            limit=10,
+        )
+        ids = [aid for aid, _ in hits]
+        assert expected_top_id in ids[:3]
+        if distractor_id in ids:
+            assert ids.index(expected_top_id) < ids.index(distractor_id)
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize(
+    ("term", "expected_part"),
+    [
+        ("壶铃双只抓举", "壶铃双只抓举"),
+        ("杠铃早安式", "杠铃早安式"),
+        ("被动悬垂", "被动悬垂"),
+        ("双把手平行握", "双把手平行握"),
+        ("退让卷腹", "退让卷腹"),
+    ],
+)
+def test_cjk_boundary_regex_preserves_catalog_morphemes(term: str, expected_part: str):
+    parts = [p for p in rf._RE_CJK_BOUNDARY.split(term) if p]
+    assert parts == [expected_part]

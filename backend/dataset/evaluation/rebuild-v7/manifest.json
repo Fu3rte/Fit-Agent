@@ -5,17 +5,17 @@
   "source": {
     "catalog": {
       "path": "backend/dataset/actions.agent.json",
-      "sha256": "e6c3781611f4b9cda4b1646445f934200189d33f227c7a46c2b46890ce1bec26",
-      "count": 1321
+      "sha256": "b03ab5ffc876fbc9f57361699f84bb480367e6258ee2f2855abe4192813abe37",
+      "count": 1373
     },
     "supplements": {
       "path": "backend/dataset/action-supplements.published.json",
-      "sha256": "ea568653cdc9ab3eac8d0a7dd440a236f8860e054537f16f28a5714565988e46",
-      "version": "2026-10-26.3"
+      "sha256": "0c0cf47930b274185fdba17297e2d02b136561c6f090cfc0e16158bad7c02d9d",
+      "version": "2026-12-30.1"
     },
     "mappings": {
       "path": "backend/dataset/action-field-mappings.json",
-      "sha256": "67c1192f3c32040910cf2f48f62d92e198bcc9c58f19314efe48de7bd08f3b67"
+      "sha256": "319816852dc7c7bdb34be5395a9e6b886d52a8d185504f9719397637e54e2928"
     },
     "encoding_rule_version": "retrieval-text-2026-10-14.2"
   },
@@ -48,15 +48,15 @@
   "files": {
     "corpus": {
       "path": "corpus.jsonl",
-      "sha256": "7888cce0d5af7f85e0e1e7c057fd183cc285893fbd6d0908e12ba8f5d7e11482"
+      "sha256": "1c6188a46ef52ae8a79d796ba6032358db4c32b0da4cc050bef30ca0042c27e2"
     },
     "queries": {
       "path": "queries.jsonl",
-      "sha256": "e9d101e2752bf89b862cc3212beadc3ef73c7df2a306292f70aca464ff4932d7"
+      "sha256": "c413c6ed7dfeb540b5bb8e3554f8e590a69780b5403cb23f7eb709b81b357858"
     },
     "qrels": {
       "path": "qrels.jsonl",
-      "sha256": "65cf2caddcd57862a8e24e9fd67b0e80bb65d283a20a5794a015400e968d6ab7"
+      "sha256": "a44055ea5a10182bdb23431bf71881cd3c190d135881ba3210493977fbd54b4b"
     },
     "scenarios": {
       "path": "scenarios.jsonl",
@@ -106,9 +106,9 @@
     }
   ],
   "counts": {
-    "corpus": 1321,
+    "corpus": 1373,
     "queries": 150,
-    "qrels": 3679,
+    "qrels": 3666,
     "scenarios": 40,
     "assets": 8
   },
@@ -143,6 +143,6 @@
     "reviewed_at": "2026-11-18T00:00:00Z",
     "comment": "用户授权派生 rebuild-v7，Worker 审阅",
     "decision_ref": "optimization/evaluation-rebuild-v7-provenance.md#授权与审阅",
-    "content_sha256": "ac4248b21b629a00a75f1ce99d42eab489e6092a7ad9f8c699f84083eebe3940"
+    "content_sha256": "4ed98ecb30ec9c87754cc6f9e31756e1f425b95ed744582677020e97bd9dea47"
   }
 }

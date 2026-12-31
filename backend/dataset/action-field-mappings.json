@@ -1,9 +1,9 @@
 {
-  "version": "2026-10-18.1",
+  "version": "2026-12-30.1",
   "catalog": {
     "path": "backend/dataset/actions.agent.json",
-    "sha256": "e6c3781611f4b9cda4b1646445f934200189d33f227c7a46c2b46890ce1bec26",
-    "count": 1321
+    "sha256": "b03ab5ffc876fbc9f57361699f84bb480367e6258ee2f2855abe4192813abe37",
+    "count": 1373
   },
   "source_note": "canonical 值由实际目录逐字段枚举得到，覆盖率由 check_retrieval_supplements.py 校验；zh 为统一检索文本中的显示形式，terms 为中文查询到 canonical 的规范化词表。synonym_groups 列出同义 canonical 值，仅这些值允许共享同一 zh 显示。",
   "review_status": "candidate",
@@ -198,6 +198,30 @@
       "hammer": {
         "zh": "大锤",
         "terms": []
+      },
+      "rings": {
+        "zh": "吊环",
+        "terms": [
+          "体操吊环",
+          "健身吊环"
+        ]
+      },
+      "parallel bars": {
+        "zh": "双杠",
+        "terms": [
+          "高位双杠",
+          "平行双杠",
+          "双杠架"
+        ]
+      },
+      "pull-up bar": {
+        "zh": "单杠",
+        "terms": [
+          "引体杆",
+          "引体向上杆",
+          "单杠架",
+          "横杠"
+        ]
       }
     },
     "body_part": {
@@ -383,6 +407,13 @@
       "levator scapulae": {
         "zh": "肩胛提肌",
         "terms": []
+      },
+      "tibialis anterior": {
+        "zh": "胫骨前肌",
+        "terms": [
+          "胫前肌",
+          "小腿前侧"
+        ]
       }
     },
     "muscle_group": {

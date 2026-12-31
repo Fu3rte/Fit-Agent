@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -21,6 +22,9 @@ BM25_TRI_WEIGHTS = (10.0, 8.0, 7.0, 4.0)
 
 _RE_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
 _RE_SEGMENT = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+|[a-z0-9]+")
+# Unambiguous CJK function/equipment-modifier boundaries stripped before relaxed bigrams & trigram terms.
+# Excludes morphemes present in real catalog names (e.g. 双只/双把手/被动/退让/早安式/地面).
+_RE_CJK_BOUNDARY = re.compile(r"(?:[只仅]?用|[的得了着或及也还很更类种个些这那])+")
 
 # Core single-character body-part and movement-pattern tokens preserved in relaxed search.
 _CORE_SINGLE_CHARS = frozenset("胸背腿肩臀腰腹臂推拉蹲举划弯飞跳跑撑")
@@ -456,11 +460,13 @@ class FtsIndexEngine:
         for seg in segments:
             if _RE_CJK.fullmatch(seg):
                 strict.append(seg)
-                if len(seg) >= 2:
-                    relaxed.append(seg)
-                    relaxed.extend(_cjk_ngrams(seg, 2))
-                else:
-                    relaxed.append(seg)
+                parts = [p for p in _RE_CJK_BOUNDARY.split(seg) if p] or [seg]
+                for part in parts:
+                    if len(part) >= 2:
+                        relaxed.append(part)
+                        relaxed.extend(_cjk_ngrams(part, 2))
+                    else:
+                        relaxed.append(part)
                 for ch in seg:
                     unigrams.append(ch)
                     if ch in _CORE_SINGLE_CHARS:
@@ -562,8 +568,8 @@ class FtsIndexEngine:
             return 0.0
         name_norm, en_norm, aliases_norm, alias_count = meta
 
-        # Gentle primary-action prior breaks ties in broad queries without overriding relevance.
-        prior = min(alias_count, 5) * 1.5
+        # Smooth monotonic canonicality prior avoids flat saturation cliffs when alias counts exceed 5.
+        prior = math.log1p(alias_count) * 2.5
         if "拉伸" in name_norm and "拉伸" not in q_norm and "stretch" not in q_norm:
             prior -= 4.0
         if ("(" in name_norm or "（" in name_norm) and "(" not in q_norm and "（" not in q_norm:
@@ -622,14 +628,23 @@ class FtsIndexEngine:
             for row in self._run_tok_query(relaxed_expr, where_sql, where_params, fetch_limit):
                 upsert(row["id"], -float(row["bm25_score"]))
 
-        # 3) Trigram substring match for >= 3-char segments
-        tri_terms = list(dict.fromkeys([s for s in (effective_norm, *segments) if len(s) >= 3]))
+        # 3) Trigram substring match for >= 3-char boundary-clean segments
+        clean_tri_candidates: list[str] = []
+        for s in (effective_norm, *segments):
+            if _RE_CJK.fullmatch(s):
+                clean_tri_candidates.extend(p for p in _RE_CJK_BOUNDARY.split(s) if len(p) >= 3)
+            elif len(s) >= 3:
+                clean_tri_candidates.append(s)
+        tri_terms = list(dict.fromkeys(clean_tri_candidates))
         if tri_terms and len(merged) < limit:
             tri_expr = " OR ".join(_fts_quote(t) for t in tri_terms)
             for row in self._run_tri_query(tri_expr, where_sql, where_params, fetch_limit):
                 upsert(row["id"], 10.0 + (-float(row["bm25_score"])))
         elif tri_terms:
-            tri_expr = _fts_quote(effective_norm) if len(effective_norm) >= 3 else " OR ".join(_fts_quote(t) for t in tri_terms)
+            if len(effective_norm) >= 3 and not (_RE_CJK.fullmatch(effective_norm) and _RE_CJK_BOUNDARY.search(effective_norm)):
+                tri_expr = _fts_quote(effective_norm)
+            else:
+                tri_expr = " OR ".join(_fts_quote(t) for t in tri_terms)
             for row in self._run_tri_query(tri_expr, where_sql, where_params, limit):
                 if row["id"] not in merged:
                     upsert(row["id"], 10.0 + (-float(row["bm25_score"])))

@@ -64,7 +64,7 @@ EXPERIMENT_BASELINE = "rrf_baseline"
 EXPERIMENT_RERANK = "rerank"
 LEGACY_RETRIEVAL_LIMIT = 10
 LEGACY_RECALL_LIMIT = LEGACY_RETRIEVAL_LIMIT + 1
-APPROVED_INPUTS = {"queries": 128, "labels": 405, "dev": 61, "holdout": 67, "families": 22, "catalog": 1321}
+APPROVED_INPUTS = {"queries": 128, "labels": 405, "dev": 61, "holdout": 67, "families": 22, "catalog": 1373}
 PURPOSES = ("lookup", "generation", "replacement")
 
 class EvaluationBlocked(RuntimeError):
